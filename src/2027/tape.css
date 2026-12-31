@@ -1,0 +1,252 @@
+.y27 {
+  --cloth: #fffaf0;
+  --ink: #2a0f14;
+  --thread: #d0142a;
+  --day: clamp(260px, 30vw, 440px);
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  color: var(--ink);
+  font-family: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-user-select: none;
+  animation: y27-in 1.2s cubic-bezier(0.19, 1, 0.22, 1) both;
+}
+.y27 button {
+  font: inherit;
+  color: inherit;
+  border: 0;
+  cursor: pointer;
+  pointer-events: auto;
+  -webkit-tap-highlight-color: transparent;
+}
+.y27 :focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+.y27-time {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.y27-plain {
+  background: #b80f22;
+}
+.y27-plain .y27-time {
+  inset: 0;
+  width: auto;
+  height: auto;
+  display: grid;
+  place-items: center;
+  clip-path: none;
+  color: #ffe3c2;
+  font-size: 26vw;
+  font-weight: 700;
+}
+.y27-count {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(max(26px, env(safe-area-inset-bottom)) + 82px);
+  text-align: center;
+  font-size: 14px;
+  font-weight: 500;
+  color: #ffd9cc;
+}
+
+/* 옷 안쪽에 달린 라벨 */
+.y27-label {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 104px;
+  margin-left: -52px;
+  padding: 22px 0 14px;
+  background: var(--cloth);
+  transform-origin: 50% 0;
+  pointer-events: auto;
+  transition: transform 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
+  text-align: center;
+  line-height: 1.25;
+  box-shadow: 0 6px 14px rgb(40 0 10 / 0.35);
+}
+.y27-label::before {
+  content: "";
+  position: absolute;
+  top: 9px;
+  left: 10px;
+  right: 10px;
+  border-top: 2px dashed var(--thread);
+}
+.y27-label:hover {
+  transform: rotate(-2deg) scaleY(1.05);
+}
+.y27-label b,
+.y27-label span,
+.y27-label small {
+  display: block;
+}
+.y27-label b {
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+.y27-label span {
+  font-size: 13px;
+  font-weight: 500;
+}
+.y27-label small {
+  margin: 8px 12px 0;
+  padding-top: 7px;
+  border-top: 1px solid rgb(42 15 20 / 0.2);
+  font-size: 11px;
+}
+
+/* 낮과 밤을 바꾸는 단추 */
+.y27-button {
+  position: absolute;
+  top: 22px;
+  right: 22px;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: #fff3e0;
+  box-shadow:
+    inset 0 0 0 5px #f4dcbc,
+    inset 0 0 0 6px rgb(42 15 20 / 0.14),
+    0 4px 10px rgb(40 0 10 / 0.4);
+  transition:
+    transform 0.6s cubic-bezier(0.34, 1.56, 0.64, 1),
+    background 0.4s,
+    box-shadow 0.4s;
+}
+.y27-button svg {
+  display: block;
+  margin: auto;
+}
+.y27-button[aria-pressed="true"] {
+  transform: rotate(180deg);
+  background: #33193f;
+  box-shadow:
+    inset 0 0 0 5px #472758,
+    inset 0 0 0 6px rgb(255 255 255 / 0.14),
+    0 4px 10px rgb(0 0 0 / 0.5);
+}
+.y27-button circle {
+  fill: rgb(42 15 20 / 0.55);
+}
+.y27-button path {
+  stroke: var(--thread);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+}
+.y27-button[aria-pressed="true"] circle {
+  fill: #120817;
+}
+.y27-button[aria-pressed="true"] path {
+  stroke: #ffb27a;
+}
+
+/* 시간을 재는 줄자 */
+.y27-tape {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: max(26px, env(safe-area-inset-bottom));
+  height: 54px;
+  overflow: hidden;
+  background: var(--cloth);
+  box-shadow: 0 5px 16px rgb(40 0 10 / 0.4);
+}
+.y27-day {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: var(--day);
+  height: 100%;
+  background:
+    repeating-linear-gradient(90deg, var(--ink) 0 1px, transparent 1px calc(var(--day) / 4)) 0 0 /
+      100% 17px no-repeat,
+    repeating-linear-gradient(90deg, var(--ink) 0 1px, transparent 1px calc(var(--day) / 24)) 0 0 /
+      100% 9px no-repeat;
+  border-left: 2px solid var(--ink);
+}
+.y27-day b {
+  position: absolute;
+  left: 8px;
+  bottom: 6px;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+.y27-day i {
+  position: absolute;
+  bottom: 8px;
+  transform: translateX(-50%);
+  font-size: 11px;
+  font-style: normal;
+  opacity: 0.7;
+}
+.y27-day[data-first] {
+  color: var(--thread);
+}
+.y27-pin {
+  position: absolute;
+  left: 50%;
+  bottom: calc(max(26px, env(safe-area-inset-bottom)) - 8px);
+  width: 2px;
+  height: 74px;
+  margin-left: -1px;
+  background: linear-gradient(90deg, #fff, #8d8d95);
+}
+.y27-pin::before {
+  content: "";
+  position: absolute;
+  top: -7px;
+  left: -6px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #ffc247;
+  box-shadow: inset 3px 3px 0 -1px rgb(255 255 255 / 0.55);
+}
+@keyframes y27-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (max-width: 480px) {
+  .y27-button {
+    top: 10px;
+    right: 12px;
+  }
+}
+@media (max-height: 460px) {
+  .y27-count {
+    display: none;
+  }
+  .y27-label {
+    left: 22px;
+    margin-left: 0;
+  }
+  .y27-tape {
+    bottom: 12px;
+    height: 44px;
+  }
+  .y27-pin {
+    bottom: 6px;
+    height: 58px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .y27,
+  .y27 * {
+    animation: none;
+    transition: none;
+  }
+}

@@ -3,8 +3,21 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import type { Look } from "../look";
+import { type ColorId, colorOf } from "../zodiac";
+import { Air } from "./Air";
 import { Particles } from "./Particles";
 import { Simulator } from "./Simulator";
+import { Wear } from "./Wear";
+
+/** 어두운 털, 가운데 털, 밝은 털, 손이 닿은 털, 낮 배경, 밤 배경 */
+const COATS: Record<ColorId, [number, number, number, number, number, number]> = {
+  blue: [0x0c2a8b, 0x1a5cee, 0x24a0ff, 0xffdd44, 0xffffff, 0x1a1a1a],
+  red: [0x8b160e, 0xee2311, 0xff245b, 0xffdd44, 0xffffff, 0x1a1a1a],
+  gold: [0xa85a00, 0xf0a010, 0xffc62e, 0xff4a3a, 0xffffff, 0x1a1a1a],
+  white: [0xb9b2c4, 0xf2edf2, 0xffffff, 0xffc4a0, 0xbfc9d6, 0x1a1a1a],
+  black: [0x050406, 0x1c1920, 0x3a3542, 0xffdd44, 0xffffff, 0x6f6a78],
+};
 
 export class Spirit {
   private container: HTMLElement;
@@ -17,30 +30,37 @@ export class Spirit {
 
   private simulator: Simulator;
   private particles: Particles;
+  private air = new Air();
+  private wear = new Wear();
+  private stillness = window.matchMedia("(prefers-reduced-motion: reduce)");
 
   private clock: THREE.Clock;
 
   private mouse: THREE.Vector2 = new THREE.Vector2();
   private mouse3d: THREE.Vector3 = new THREE.Vector3();
   private raycaster: THREE.Raycaster = new THREE.Raycaster();
-  private followMouse: boolean = true;
-  private clockElement: HTMLElement | null = null;
-  private timeElement: HTMLElement | null = null;
-  private currentDay: number = -1;
-  private currentSecond: number = -1;
-  private isDarkMode: boolean = false;
-  private modeToggleButton: HTMLElement | null = null;
-  private progressBarContainer: HTMLElement | null = null;
-  private horseIndicator: HTMLElement | null = null;
+  private underMouse = new THREE.Vector3();
+  private pane = new THREE.Plane();
+  private pointing = false;
+  /** 커서가 말을 물들인 정도. 들어오고 나갈 때 서서히 바뀐다 */
+  private reach = 0;
+  /** 아직 다가가지 않은 휠의 양 */
+  private zoom = 0;
+  private frameId = 0;
+  private gone = false;
+  /** 첫 화면을 그릴 준비가 끝나는 때 */
+  readonly ready: Promise<void>;
 
-  constructor(container: HTMLElement) {
+  constructor(
+    container: HTMLElement,
+    private look: Look,
+  ) {
     this.container = container;
     this.clock = new THREE.Clock();
 
     // Setup renderer
     this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
-      alpha: true,
+      antialias: false, // 모두 가장자리가 부드러운 점이라 효과 없이 느려지기만 한다
     });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(container.clientWidth, container.clientHeight);
@@ -82,6 +102,7 @@ export class Spirit {
     this.simulator = new Simulator(this.renderer, 550 * 550);
     this.particles = new Particles(this.simulator);
     this.scene.add(this.particles.mesh);
+    this.air.scene.add(this.wear.mesh);
 
     // Setup post-processing
     this.composer = new EffectComposer(this.renderer);
@@ -101,419 +122,47 @@ export class Spirit {
     // 초기 뷰포트에 맞게 카메라 설정
     this.updateCameraForViewport(container.clientWidth, container.clientHeight);
 
-    // Setup clock
-    this.setupClock();
+    this.setLook(look);
 
-    // Setup mode toggle
-    this.setupModeToggle();
-
-    // Setup progress bar
-    this.setupProgressBar();
-
-    // Start animation
-    this.animate();
+    // 준비하는 동안에는 배경만 보인다
+    this.renderer.clear();
+    this.ready = this.prepare().then(() => {
+      if (!this.gone) this.animate();
+    });
   }
 
-  private setupClock(): void {
-    this.clockElement = document.createElement("div");
-    this.clockElement.style.cssText = `
-      position: absolute;
-      top: clamp(16px, 5%, 10%);
-      left: 50%;
-      transform: translateX(-50%);
-      font-family: 'Cormorant Garamond', Georgia, serif;
-      font-size: clamp(32px, 8vw, 56px);
-      font-weight: 300;
-      color: #2a2a2a;
-      letter-spacing: clamp(4px, 1vw, 8px);
-      pointer-events: none;
-      user-select: none;
-      text-align: center;
-      width: 90%;
-      max-width: 600px;
-    `;
+  /** 셰이더를 한꺼번에 번역해 둔다. 그리면서 하나씩 기다리면 첫 화면이 1초 가까이 멈춘다. */
+  private async prepare(): Promise<void> {
+    const { renderer, camera, composer, bloomPass } = this;
+    const quad = new THREE.PlaneGeometry(2, 2);
+    const stage = (materials: THREE.Material[]) =>
+      new THREE.Scene().add(...materials.map((material) => new THREE.Mesh(quad, material)));
+    bloomPass.basic.map = composer.readBuffer.texture;
 
-    // 시간 표시 엘리먼트 (매 프레임 업데이트)
-    this.timeElement = document.createElement("div");
-    this.timeElement.style.cssText = `
-      font-size: clamp(48px, 12vw, 100px);
-      font-weight: 500;
-      display: flex;
-      justify-content: center;
-      align-items: center;
-      padding: clamp(4px, 1vw, 10px) 0;
-    `;
-
-    this.clockElement.appendChild(this.timeElement);
-    this.container.appendChild(this.clockElement);
-
-    this.updateDate();
-    this.updateTime();
-  }
-
-  private updateDate(): void {
-    if (!this.clockElement || !this.timeElement) return;
-
-    const now = new Date();
-    const day = now.getDate();
-
-    // 날짜가 바뀌었을 때만 업데이트
-    if (this.currentDay === day) return;
-    this.currentDay = day;
-
-    const year = now.getFullYear();
-    const months = [
-      "Jan",
-      "Feb",
-      "Mar",
-      "Apr",
-      "May",
-      "Jun",
-      "Jul",
-      "Aug",
-      "Sep",
-      "Oct",
-      "Nov",
-      "Dec",
+    // 같은 셰이더도 중간 화면에 그릴 때와 마지막 화면에 그릴 때 다르게 번역된다
+    renderer.setRenderTarget(composer.readBuffer);
+    const middle = [
+      this.simulator.positionMaterial,
+      bloomPass.materialHighPassFilter,
+      ...bloomPass.separableBlurMaterials,
+      bloomPass.compositeMaterial,
     ];
-    const month = months[now.getMonth()];
-    const dayStr = day.toString().padStart(2, "0");
-
-    // 날짜 엘리먼트들을 timeElement 앞에 삽입
-    const dateHTML = `
-      <div style="font-size: clamp(14px, 3vw, 24px); letter-spacing: clamp(3px, 0.8vw, 6px); margin-bottom: clamp(2px, 0.5vw, 4px);">${year}</div>
-      <div style="font-size: clamp(20px, 5vw, 36px); letter-spacing: clamp(2px, 0.5vw, 4px); margin-bottom: clamp(6px, 1.5vw, 12px);">${month} ${dayStr}</div>
-    `;
-
-    // 기존 날짜 엘리먼트 제거 후 새로 추가
-    const existingDateElements = this.clockElement.querySelectorAll("div:not(:last-child)");
-    existingDateElements.forEach((el) => {
-      el.remove();
-    });
-    this.timeElement.insertAdjacentHTML("beforebegin", dateHTML);
-  }
-
-  private updateTime(): void {
-    if (!this.timeElement) return;
-
-    const now = new Date();
-    const seconds = now.getSeconds();
-
-    // 초가 바뀌었을 때만 업데이트
-    if (this.currentSecond === seconds) return;
-    this.currentSecond = seconds;
-
-    const hour24 = now.getHours();
-    const ampm = hour24 >= 12 ? "PM" : "AM";
-    const hours = hour24.toString().padStart(2, "0");
-    const minutes = now.getMinutes().toString().padStart(2, "0");
-    const secondsStr = seconds.toString().padStart(2, "0");
-
-    this.timeElement.innerHTML = `${hours}:${minutes}:${secondsStr} <span style="font-size: clamp(16px, 4vw, 28px); font-weight: 400;">${ampm}</span>`;
-  }
-
-  private updateClock(): void {
-    this.updateDate();
-    this.updateTime();
-  }
-
-  private setupModeToggle(): void {
-    this.modeToggleButton = document.createElement("button");
-    this.modeToggleButton.textContent = "Dark";
-    this.modeToggleButton.style.cssText = `
-      position: absolute;
-      top: clamp(12px, 3vw, 24px);
-      right: clamp(12px, 3vw, 24px);
-      padding: clamp(10px, 2vw, 12px) clamp(16px, 4vw, 24px);
-      min-width: 44px;
-      min-height: 44px;
-      font-family: 'Cormorant Garamond', Georgia, serif;
-      font-size: clamp(14px, 2.5vw, 16px);
-      font-weight: 500;
-      letter-spacing: clamp(1px, 0.3vw, 2px);
-      border: 1px solid #2a2a2a;
-      background: transparent;
-      color: #2a2a2a;
-      cursor: pointer;
-      transition: all 0.3s ease;
-      -webkit-tap-highlight-color: transparent;
-      touch-action: manipulation;
-    `;
-    this.modeToggleButton.addEventListener("click", () => this.toggleMode());
-    this.container.appendChild(this.modeToggleButton);
-  }
-
-  private setupProgressBar(): void {
-    this.progressBarContainer = document.createElement("div");
-    this.progressBarContainer.style.cssText = `
-      position: absolute;
-      bottom: clamp(20px, 2vh, 80px);
-      left: 0;
-      width: 100%;
-      pointer-events: none;
-      user-select: none;
-    `;
-
-    // Progress bar track (wider to allow scrolling effect)
-    const track = document.createElement("div");
-    track.className = "progress-track";
-    track.style.cssText = `
-      position: relative;
-      width: 300%;
-      left: -100%;
-      height: 2px;
-      background: #e6e6e6;
-      border-radius: 1px;
-      transition: transform 0.5s ease-out;
-    `;
-
-    // Date markers container (matches track width)
-    const markersContainer = document.createElement("div");
-    markersContainer.className = "progress-markers";
-    markersContainer.style.cssText = `
-      position: relative;
-      width: 300%;
-      left: -100%;
-      height: 30px;
-      margin-top: 12px;
-      transition: transform 0.5s ease-out;
-    `;
-
-    // Create date labels (9 days to fill 300% width)
-    const now = new Date();
-    const formatDate = (date: Date): string => {
-      const month = (date.getMonth() + 1).toString().padStart(2, "0");
-      const day = date.getDate().toString().padStart(2, "0");
-      return `${month}.${day}`;
-    };
-
-    const daySpacingPercent = 100 / 9; // 11.11%
-
-    for (let i = -4; i <= 4; i++) {
-      const date = new Date(now);
-      date.setDate(date.getDate() + i);
-      const labelText = i === 0 ? "Today" : formatDate(date);
-      const dayIndex = i + 4; // Convert -4~4 to 0~8
-      const position = dayIndex * daySpacingPercent; // Position at 0:00 of each day
-
-      const marker = document.createElement("div");
-      marker.style.cssText = `
-        position: absolute;
-        left: ${position}%;
-        transform: translateX(-50%);
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-      `;
-
-      // Tick mark (positioned to cross the track line, centered on it)
-      const tick = document.createElement("div");
-      tick.className = "progress-tick";
-      tick.style.cssText = `
-        position: absolute;
-        top: -17px;
-        width: 2px;
-        height: 10px;
-        background: #aaa;
-      `;
-
-      // Label
-      const label = document.createElement("div");
-      label.className = "progress-date-label";
-      label.textContent = labelText;
-      label.style.cssText = `
-        font-family: 'Cormorant Garamond', Georgia, serif;
-        font-size: clamp(12px, 2.5vw, 16px);
-        font-weight: 400;
-        color: #2a2a2a;
-        letter-spacing: 1px;
-        white-space: nowrap;
-        margin-top: 8px;
-        ${i === 0 ? "font-weight: 500;" : ""}
-      `;
-
-      marker.appendChild(tick);
-      marker.appendChild(label);
-      markersContainer.appendChild(marker);
+    const jobs = [stage(middle), this.scene].map((scene) => renderer.compileAsync(scene, camera));
+    renderer.setRenderTarget(null);
+    for (const scene of [stage([bloomPass.basic, bloomPass.blendMaterial]), this.air.scene]) {
+      jobs.push(renderer.compileAsync(scene, camera));
     }
-
-    // Time markers across the entire progress bar (300% width)
-    // Will be hidden on mobile via updateTimeMarkersVisibility
-    const daySpacing = 100 / 9; // 11.11%
-    const hours = [0, 3, 6, 9, 12, 15, 18, 21];
-
-    // Helper to create time marker
-    const createTimeMarker = (position: number, label: string) => {
-      const timeMarker = document.createElement("div");
-      timeMarker.className = "time-marker";
-      timeMarker.style.cssText = `
-        position: absolute;
-        left: ${position}%;
-        top: 4px;
-        transform: translateX(-50%);
-        font-family: 'Cormorant Garamond', Georgia, serif;
-        font-size: clamp(11px, 2vw, 14px);
-        color: #999;
-        white-space: nowrap;
-      `;
-      timeMarker.textContent = label;
-      track.appendChild(timeMarker);
-    };
-
-    // Add time markers for each day (9 days, indices 0-8, today is index 4)
-    for (let dayIndex = 0; dayIndex < 9; dayIndex++) {
-      const dayStart = dayIndex * daySpacing; // Start of day section
-      const dayEnd = (dayIndex + 1) * daySpacing; // End of day section
-
-      hours.forEach((hour) => {
-        const progress = hour / 24;
-        const position = dayStart + progress * (dayEnd - dayStart);
-        createTimeMarker(position, `${hour.toString().padStart(2, "0")}`);
-      });
+    await Promise.all(jobs);
+    // 번역이 끝나도 셰이더마다 처음 쓸 때 조금씩 더 걸린다. 한 프레임에 하나씩 나눈다
+    for (const program of renderer.info.programs ?? []) {
+      program.getUniforms();
+      await new Promise(requestAnimationFrame);
     }
-
-    // Add opacity animation keyframes
-    const styleSheet = document.createElement("style");
-    styleSheet.textContent = `
-      @keyframes horsePulse {
-        0%, 100% { opacity: 0.4; }
-        50% { opacity: 1; }
-      }
-    `;
-    document.head.appendChild(styleSheet);
-
-    // Horse indicator (fixed at center of container)
-    this.horseIndicator = document.createElement("div");
-    this.horseIndicator.style.cssText = `
-      position: absolute;
-      left: 50%;
-      top: -10px;
-      width: 20px;
-      height: 20px;
-      transform: translateX(-50%);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      z-index: 10;
-      animation: horsePulse 1.5s ease-in-out infinite;
-    `;
-
-    // Horse icon (simple running circle)
-    this.horseIndicator.innerHTML = `
-      <svg width="14" height="14" viewBox="0 0 20 20">
-        <circle cx="10" cy="10" r="6" fill="#cc1100"/>
-      </svg>
-    `;
-
-    this.progressBarContainer.appendChild(track);
-    this.progressBarContainer.appendChild(markersContainer);
-    this.progressBarContainer.appendChild(this.horseIndicator);
-    this.container.appendChild(this.progressBarContainer);
-
-    // Initial position update
-    this.updateProgressBar();
-    this.updateTimeMarkersVisibility();
-  }
-
-  private updateTimeMarkersVisibility(): void {
-    if (!this.progressBarContainer) return;
-
-    const isMobile = window.innerWidth < 768;
-    const timeMarkers = this.progressBarContainer.querySelectorAll(".time-marker");
-    timeMarkers.forEach((tm) => {
-      (tm as HTMLElement).style.display = isMobile ? "none" : "block";
-    });
-  }
-
-  private updateProgressBar(): void {
-    if (!this.progressBarContainer) return;
-
-    const now = new Date();
-    const hours = now.getHours();
-    const minutes = now.getMinutes();
-    const seconds = now.getSeconds();
-
-    // Calculate progress through the day (0 to 1)
-    const totalSeconds = hours * 3600 + minutes * 60 + seconds;
-    const dayProgress = totalSeconds / 86400; // 86400 seconds in a day
-
-    // With 9 days on 300% track, each day spans 11.11%
-    // Today (index 4) starts at 44.44% of the track
-    const daySpacing = 100 / 9; // 11.11%
-    const todayStart = 4 * daySpacing; // 44.44%
-    const currentPosition = todayStart + dayProgress * daySpacing;
-
-    // Translate track so current position is at center (50%)
-    // translateX = (50 - currentPosition)% of track width
-    const translateX = 50 - currentPosition;
-
-    const track = this.progressBarContainer.querySelector(".progress-track") as HTMLElement;
-    const markers = this.progressBarContainer.querySelector(".progress-markers") as HTMLElement;
-
-    if (track) {
-      track.style.transform = `translateX(${translateX}%)`;
-    }
-    if (markers) {
-      markers.style.transform = `translateX(${translateX}%)`;
-    }
-  }
-
-  private toggleMode(): void {
-    this.isDarkMode = !this.isDarkMode;
-
-    if (this.isDarkMode) {
-      // Dark mode
-      this.renderer.setClearColor(0x1a1a1a, 1);
-      if (this.clockElement) {
-        this.clockElement.style.color = "#f5f5f5";
-      }
-      if (this.modeToggleButton) {
-        this.modeToggleButton.textContent = "Light";
-        this.modeToggleButton.style.borderColor = "#f5f5f5";
-        this.modeToggleButton.style.color = "#f5f5f5";
-      }
-      this.updateProgressBarColors("#f5f5f5", "#666");
-    } else {
-      // Light mode
-      this.renderer.setClearColor(0xffffff, 1);
-      if (this.clockElement) {
-        this.clockElement.style.color = "#2a2a2a";
-      }
-      if (this.modeToggleButton) {
-        this.modeToggleButton.textContent = "Dark";
-        this.modeToggleButton.style.borderColor = "#2a2a2a";
-        this.modeToggleButton.style.color = "#2a2a2a";
-      }
-      this.updateProgressBarColors("#2a2a2a", "#ccc");
-    }
-  }
-
-  private updateProgressBarColors(textColor: string, trackColor: string): void {
-    if (!this.progressBarContainer) return;
-
-    const track = this.progressBarContainer.querySelector("div") as HTMLElement;
-    if (track) {
-      track.style.background = trackColor;
-    }
-
-    const labels = this.progressBarContainer.querySelectorAll(".progress-date-label");
-    labels.forEach((label) => {
-      (label as HTMLElement).style.color = textColor;
-    });
-
-    const ticks = this.progressBarContainer.querySelectorAll(".progress-tick");
-    ticks.forEach((tick) => {
-      (tick as HTMLElement).style.background = trackColor;
-    });
-
-    const timeMarkers = this.progressBarContainer.querySelectorAll(".time-marker");
-    timeMarkers.forEach((tm) => {
-      (tm as HTMLElement).style.color = this.isDarkMode ? "#777" : "#999";
-    });
   }
 
   private setupEvents(): void {
-    window.addEventListener("resize", this.onResize.bind(this));
+    window.addEventListener("resize", this.onResize);
+    this.container.addEventListener("wheel", this.onWheel, { capture: true, passive: false });
     this.renderer.domElement.addEventListener("mousemove", this.onMouseMove.bind(this));
     this.renderer.domElement.addEventListener("mouseleave", this.onMouseLeave.bind(this));
     this.renderer.domElement.addEventListener("touchmove", this.onTouchMove.bind(this), {
@@ -522,7 +171,7 @@ export class Spirit {
     this.renderer.domElement.addEventListener("touchend", this.onTouchEnd.bind(this));
   }
 
-  private onResize(): void {
+  private onResize = (): void => {
     const width = this.container.clientWidth;
     const height = this.container.clientHeight;
 
@@ -535,10 +184,7 @@ export class Spirit {
 
     // 모바일에서 카메라 거리 조절 (세로 모드일 때 더 멀리)
     this.updateCameraForViewport(width, height);
-
-    // 시간 마커 표시 여부 업데이트
-    this.updateTimeMarkersVisibility();
-  }
+  };
 
   private updateCameraForViewport(width: number, height: number): void {
     const isMobile = width < 768;
@@ -565,7 +211,7 @@ export class Spirit {
     this.mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
     this.mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
 
-    this.updateMouse3d();
+    this.pointing = true;
   }
 
   private onTouchMove(event: TouchEvent): void {
@@ -575,72 +221,153 @@ export class Spirit {
     this.mouse.x = ((touch.clientX - rect.left) / rect.width) * 2 - 1;
     this.mouse.y = -((touch.clientY - rect.top) / rect.height) * 2 + 1;
 
-    this.updateMouse3d();
+    this.pointing = true;
   }
 
   private onMouseLeave(): void {
-    this.particles.setMousePosition(0, 0, 0, 0);
+    this.pointing = false;
   }
 
   private onTouchEnd(): void {
-    this.particles.setMousePosition(0, 0, 0, 0);
+    this.pointing = false;
   }
 
-  private updateMouse3d(): void {
-    this.raycaster.setFromCamera(this.mouse, this.camera);
+  /** 휠은 한 번에 크게 뛴다. 남은 만큼을 여러 프레임에 나눠 다가간다. */
+  private onWheel = (event: WheelEvent): void => {
+    if (event.target !== this.renderer.domElement) return;
+    event.preventDefault();
+    event.stopPropagation(); // OrbitControls는 휠을 받자마자 뛰어서 넘기지 않는다
+    const line = [1, 16, 100][event.deltaMode] * (event.ctrlKey ? 10 : 1);
+    this.zoom += event.deltaY * line * 0.0005;
+  };
 
-    // Project to a plane at z=0
-    const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
-    this.raycaster.ray.intersectPlane(plane, this.mouse3d);
-
-    if (this.mouse3d) {
-      // Mouse interaction for particle color change
-      this.particles.setMousePosition(this.mouse3d.x, this.mouse3d.y, this.mouse3d.z, 1.0);
-
-      if (this.followMouse) {
-        this.simulator.setFollowPoint(this.mouse3d.x, this.mouse3d.y, this.mouse3d.z);
-      }
+  /** 커서 아래의 말을 물들인다. 카메라가 돌아도 매 프레임 다시 맞춘다. */
+  private updateHover(dt: number): void {
+    if (this.pointing) {
+      // 카메라를 마주 보고 말의 한가운데를 지나는 판에 커서를 얹는다
+      this.camera.updateMatrixWorld();
+      this.camera.getWorldDirection(this.pane.normal);
+      this.raycaster.setFromCamera(this.mouse, this.camera);
+      const under = this.raycaster.ray.intersectPlane(this.pane, this.underMouse);
+      if (under) this.mouse3d.lerp(under, this.reach < 0.02 ? 1 : 1 - Math.exp(-dt * 25));
     }
+    this.reach += (Number(this.pointing) - this.reach) * (1 - Math.exp(-dt * 10));
+    const { x, y, z } = this.mouse3d;
+    this.particles.setMousePosition(x, y, z, this.reach);
   }
 
   private animate = (): void => {
-    requestAnimationFrame(this.animate);
+    this.frameId = requestAnimationFrame(this.animate);
 
     const dt = Math.min(this.clock.getDelta(), 0.1);
     const time = this.clock.getElapsedTime();
 
     // Update controls
+    const nearer = this.zoom * (1 - Math.exp(-dt * 12));
+    this.zoom -= nearer;
+    this.camera.position.multiplyScalar(Math.exp(nearer));
     this.controls.update();
+    this.updateHover(dt);
+
+    // 계절과 기분은 서서히 바뀐다
+    const { look, simulator } = this;
+    const { cold, heat, sleepy } = look.feel;
+    const ease = 1 - Math.exp(-dt * 4);
+    simulator.season = simulator.season.map((v, i) => v + (Number(i === look.season) - v) * ease);
+    // 움직임을 줄인 환경에서는 떨지 않는다
+    simulator.feel = [this.stillness.matches ? 0 : cold, heat, sleepy].map((v, i) => {
+      const last = simulator.feel[i];
+      return last + (v - last) * ease;
+    });
 
     // Update simulation
-    this.simulator.update(dt, time);
+    simulator.update(dt, time);
 
     // Update particles
     this.particles.update();
 
-    // Update clock
-    this.updateClock();
-
-    // Update progress bar
-    this.updateProgressBar();
-
     // Render with post-processing
     this.composer.render();
+    const onWhite = this.paper === 0xffffff;
+    const flow = this.stillness.matches ? 0 : dt * simulator.pace;
+    this.wear.update(
+      simulator,
+      flow,
+      simulator.season,
+      simulator.feel,
+      colorOf(look.color).scarf,
+      COATS[look.color][1],
+      COATS[look.color][2],
+      onWhite,
+      this.renderer.domElement.height,
+    );
+    this.air.render(this.renderer, this.camera, dt, flow, look.season, onWhite);
   };
 
+  setLook(look: Look): void {
+    this.look = look;
+    const [shade, middle, bright, hover] = COATS[look.color];
+    const { settings } = this.particles;
+    settings.color1.set(shade);
+    settings.color2.set(middle);
+    settings.color3.set(bright);
+    settings.hoverColor.set(hover);
+    this.renderer.setClearColor(this.paper, 1);
+  }
+
+  /** 지금 배경색 */
+  get paper(): number {
+    return COATS[this.look.color][this.look.dark ? 5 : 4];
+  }
+
+  /** 지금 털색 */
+  get coat(): number {
+    return COATS[this.look.color][1];
+  }
+
+  /** 말을 멈추고, 그 순간의 실루엣을 흑백 그림으로 돌려준다. */
+  freeze(): HTMLCanvasElement {
+    cancelAnimationFrame(this.frameId);
+    // 계절은 빼고 말만 다시 그린다. preserveDrawingBuffer가 꺼져 있어서 그린 직후 같은 태스크 안에서 읽어야 한다.
+    this.composer.render();
+
+    const canvas = document.createElement("canvas");
+    canvas.width = this.container.clientWidth;
+    canvas.height = this.container.clientHeight;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return canvas;
+    ctx.drawImage(this.renderer.domElement, 0, 0, canvas.width, canvas.height);
+    const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    // 배경색과 다른 만큼이 말이다. 왼쪽 위 모서리는 늘 배경이다
+    const paper = image.data.slice(0, 3);
+    for (let i = 0; i < image.data.length; i += 4) {
+      const apart = Math.max(
+        Math.abs(image.data[i] - paper[0]),
+        Math.abs(image.data[i + 1] - paper[1]),
+        Math.abs(image.data[i + 2] - paper[2]),
+      );
+      image.data[i] = image.data[i + 1] = image.data[i + 2] = (apart - 12) * 1.5;
+      image.data[i + 3] = 255;
+    }
+    ctx.putImageData(image, 0, 0);
+    return canvas;
+  }
+
   destroy(): void {
-    this.simulator.dispose();
-    this.particles.dispose();
-    this.renderer.dispose();
+    this.gone = true;
+    cancelAnimationFrame(this.frameId);
+    window.removeEventListener("resize", this.onResize);
+    this.container.removeEventListener("wheel", this.onWheel, { capture: true });
+    this.controls.dispose();
     this.container.removeChild(this.renderer.domElement);
-    if (this.clockElement) {
-      this.container.removeChild(this.clockElement);
-    }
-    if (this.modeToggleButton) {
-      this.container.removeChild(this.modeToggleButton);
-    }
-    if (this.progressBarContainer) {
-      this.container.removeChild(this.progressBarContainer);
-    }
+    // 번역이 끝나기 전에 치우면 three.js가 사라진 셰이더를 기다리다 오류를 낸다
+    this.ready.finally(() => {
+      this.simulator.dispose();
+      this.particles.dispose();
+      this.air.dispose();
+      this.wear.dispose();
+      this.renderer.dispose();
+      this.renderer.forceContextLoss();
+    });
   }
 }
