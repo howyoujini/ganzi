@@ -4,9 +4,10 @@ import { icon } from "./ZodiacPicker";
 
 /** 그림을 그리는 크기. 저장하면 두 배가 된다 */
 const SIZES = {
-  tall: ["세로", 540, 960],
-  feed: ["피드", 540, 675],
-  wide: ["가로", 960, 540],
+  tall: ["9:16", 540, 960],
+  wall: ["배경화면", 603, 1311], // 아이폰 프로의 1206×2622. 다른 아이폰도 비율이 거의 같다
+  feed: ["4:5", 540, 675],
+  wide: ["16:9", 960, 540],
 } as const;
 const SPANS = { year: "올해", month: "이번 달", day: "하루" } as const;
 const KEY = "ganzi-goals";
@@ -59,6 +60,7 @@ export class Poster {
         "size",
         Object.entries(SIZES).map(([id, [name]]) => [id, name]),
       )}</fieldset>
+      <label class="poster-letters">글자 크기<input type="range" name="letters" value="50"></label>
       <div class="poster-save">
         <button type="button" name="share">공유</button>
         <button type="submit">이미지 저장</button>
@@ -129,6 +131,7 @@ export class Poster {
   }
   private say(text: string): void {
     (this.form.querySelector("p") as HTMLElement).textContent = text;
+    if (this.isOpen) this.place(); // 창이 길어져도 그림을 가리지 않는다
   }
 
   open(): void {
@@ -223,6 +226,8 @@ export class Poster {
     const [family, weight] = TYPE[look.animal as keyof typeof TYPE];
     const type = (size: number, text: string) => this.font(`${weight} ${size}px ${family}`, text);
     let ink = look.dark ? "#f4eee8" : "#2a2a2a";
+    // 배경화면에서는 휴대폰의 시계가 놓일 하늘을 비워 둔다. 양의 연도는 HillScene이 비운다
+    const bare = height > width * 2;
     if (look.animal === "horse") {
       ctx.fillStyle = ink;
       const day = date.toLocaleDateString("en-US", { month: "short", day: "2-digit" });
@@ -233,13 +238,13 @@ export class Poster {
       ctx.letterSpacing = "3px";
       ctx.font = this.font(`400 26px ${SERIF}`, day);
       const wide = ctx.measureText(day).width;
-      ctx.fillText(day, (width - aside) / 2, height * 0.05 + 22);
+      if (!bare) ctx.fillText(day, (width - aside) / 2, height * 0.05 + 22);
       ctx.letterSpacing = "8px";
       ctx.font = this.font(`400 112px ${SERIF}`, "0");
-      ctx.fillText(String(date.getFullYear()), width / 2 + 4, height * 0.05 + 122);
+      if (!bare) ctx.fillText(String(date.getFullYear()), width / 2 + 4, height * 0.05 + 122);
       ctx.letterSpacing = "0px";
       ctx.font = small;
-      ctx.fillText(feast, (width + wide + 14) / 2, height * 0.05 + 19);
+      if (!bare) ctx.fillText(feast, (width + wide + 14) / 2, height * 0.05 + 19);
     } else {
       const { sky, horizon, woolDeep } = paletteAt(look.color, look.night, Number(look.moon));
       const behind = sky.map((v, i) => (v + horizon[i]) / 2);
@@ -255,19 +260,24 @@ export class Poster {
       const day = `${pad(date.getMonth() + 1)}.${pad(date.getDate())} ${weekday}`;
       const text = [day, feast].filter(Boolean).join("  ");
       ctx.font = `600 17px ${SANS}`;
-      ctx.fillText(text, width / 2, height * 0.05 + 18);
+      if (!bare) ctx.fillText(text, width / 2, height * 0.05 + 18);
     }
 
     const goals = this.inputs.map(({ value }) => value.trim().slice(0, LETTERS)).filter(Boolean);
     if (goals.length) {
-      // 연도와 동물 사이 한가운데에 놓고, 가장 긴 목표가 한 줄에 들어갈 때까지 줄인다
-      let size = height * 0.045 + 1;
+      // 연도와 동물 사이 한가운데에 놓는다. 가장 큰 글자도 한 줄에 들어가고 연도와 동물을 가리지 않는다
       const text = goals.join("");
-      const widest = () => Math.max(...goals.map((goal) => ctx.measureText(goal).width));
-      do {
-        size--;
-        ctx.font = type(size, text);
-      } while (size > 12 && widest() > width * 0.86);
+      ctx.font = type(100, text);
+      const widest = Math.max(...goals.map((goal) => ctx.measureText(goal).width)) / 100;
+      const most = Math.min(
+        height * 0.08,
+        (height * 0.28) / (goals.length * 1.45 + 1),
+        (width * 0.9) / widest,
+      );
+      const least = Math.min(14, most);
+      const letters = this.form.elements.namedItem("letters") as HTMLInputElement;
+      const size = least + ((most - least) * letters.valueAsNumber) / 100;
+      ctx.font = type(size, text);
       const step = size * 1.45;
       const top = height * 0.475 + size * (0.85 - 0.725 * (goals.length - 1));
       ctx.fillStyle = ink;

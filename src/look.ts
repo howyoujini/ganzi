@@ -74,7 +74,7 @@ export const isSameDay = (a: Date, b: Date) => a.toDateString() === b.toDateStri
 
 /**
  * 지금과 같은 값은 고정하지 않는다. 그래야 내일도 지금을 그린다.
- * 날짜를 고정했다면 직접 고른 띠와 색도 남긴다. 그래야 오늘로 돌아와도 그대로다.
+ * 날짜를 고정했다면 직접 고른 띠와 색도 남긴다. 그래야 다른 해로 옮겨도 그대로다.
  */
 export function tidy({ date, animal, color, theme }: Pins, now: Date): Pins {
   const pins: Pins = {};

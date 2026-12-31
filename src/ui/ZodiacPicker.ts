@@ -57,7 +57,8 @@ export class ZodiacPicker {
     today.className = "zodiac-today";
     today.textContent = "Today";
     today.addEventListener("click", () => {
-      this.pick({ date: undefined });
+      if (this.look) this.reading = this.look.animal; // 읽던 해설도 오늘의 띠로 돌아온다
+      this.onPick({});
       // 이미 오늘이어도, 다른 달을 넘겨 보던 캘린더는 이번 달로 돌아온다
       this.openMonth(now());
     });
@@ -290,8 +291,10 @@ export class ZodiacPicker {
     const time = now();
     this.panel.style.setProperty("--now", String(time.getHours() + time.getMinutes() / 60));
     const current = isSameDay(look.date, now());
+    const following = Object.keys(pins).length === 0;
     const key = [
       current,
+      following,
       look.date.toDateString(),
       look.animal,
       look.color,
@@ -307,8 +310,9 @@ export class ZodiacPicker {
     const { thread, name: colorName } = colorOf(look.color);
     const name = `${colorName} ${animalOf(look.animal).name}`;
     this.button.setAttribute("aria-label", `${name}, 날짜와 띠, 색, 밝기 바꾸기`);
-    // 다른 날을 볼 때만 Today가 나타나고 날짜가 흐려진다
-    this.today.hidden = current;
+    // 날짜, 띠, 색, 밝기 가운데 하나라도 골랐으면 Today로 모두 지금으로 돌아온다
+    this.today.hidden = following;
+    // 다른 날을 볼 때만 날짜가 흐려진다
     this.container.classList.toggle("elsewhere", !current);
 
     // 버튼과 캘린더도 그림과 같은 재료로 만든다. 말은 가는 선의 종이, 양은 실로 꿰맨 천

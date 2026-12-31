@@ -704,6 +704,21 @@
 .poster-goal + fieldset {
   margin-top: 12px;
 }
+.zodiac.poster fieldset:has([name="size"]) {
+  grid-template-columns: repeat(4, 1fr);
+}
+.zodiac .poster-letters {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 40px;
+  padding: 0 8px;
+}
+.poster-letters input {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--text);
+}
 .poster-save {
   gap: 8px;
   margin-top: 8px;
