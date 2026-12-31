@@ -82,6 +82,7 @@ export class Spirit {
   constructor(
     container: HTMLElement,
     private look: Look,
+    private first = false,
   ) {
     this.container = container;
     this.clock = new THREE.Clock();
@@ -225,6 +226,8 @@ export class Spirit {
       jobs.push(renderer.compileAsync(scene, camera));
     }
     await Promise.all(jobs);
+    // 첫 화면에는 끊길 그림이 없으니 바로 그린다
+    if (this.first) return;
     // 번역이 끝나도 셰이더마다 처음 쓸 때 조금씩 더 걸린다. 한 프레임에 하나씩 나눈다
     for (const program of renderer.info.programs ?? []) {
       program.getUniforms();
@@ -260,7 +263,9 @@ export class Spirit {
     const isMobile = width < 768;
     const isPortrait = height > width;
 
-    const home = this.poster ? 190 : isPortrait ? 180 : 150;
+    // 좁고 긴 그림에서는 꼬리와 다리가 잘리지 않을 만큼 더 물러난다
+    const wall = 190 * Math.max(1, (0.6 * height) / width);
+    const home = this.poster ? wall : isPortrait ? 180 : 150;
     if (home !== this.home) this.camera.position.setLength(home);
     this.home = home;
 

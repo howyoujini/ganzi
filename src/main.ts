@@ -1,6 +1,7 @@
 import type { Spirit } from "./3d/Spirit";
 import { HillScene, warmUp } from "./2027/HillScene";
 import type { Painter } from "./2027/Painter";
+import { paletteAt } from "./2027/palette";
 import { TapeUI } from "./2027/TapeUI";
 import { type Body, CHANGE_MS, CLOCK_AT } from "./change";
 import { type Look, lookAt, type Pins, readPins, tidy, writePins } from "./look";
@@ -111,7 +112,7 @@ function toggleTheme(): void {
 }
 
 function open(first: boolean): Show {
-  return look.animal === "sheep" ? openSheep() : openHorse(first);
+  return look.animal === "sheep" ? openSheep(first) : openHorse(first);
 }
 
 function openHorse(first: boolean): Show {
@@ -131,7 +132,7 @@ function openHorse(first: boolean): Show {
 
   // 말을 고르기 전에는 Three.js를 내려받지 않는다
   const ready = import("./3d/Spirit").then(({ Spirit }) => {
-    horse = new Spirit(container, look);
+    horse = new Spirit(container, look, first);
     return horse.ready;
   });
 
@@ -159,11 +160,24 @@ function openHorse(first: boolean): Show {
   };
 }
 
-function openSheep(): Show {
+function openSheep(first: boolean): Show {
   let ui: TapeUI | null = null;
   let scene: HillScene | null = null;
   let painter: Painter | null = null;
   let timer = 0;
+  const showUI = () => {
+    ui = new TapeUI(container, toggleTheme);
+    stale = true;
+  };
+  // 처음에는 셰이더를 번역하는 동안에도 하늘과 언덕의 빛, 날짜를 보여준다
+  if (first) {
+    showUI();
+    const { sky, horizon, far, mid, front } = paletteAt(look.color, look.night, Number(look.moon));
+    const stops = [sky, horizon, far, mid, front].map(
+      (color, i) => `rgb(${color.map((v) => Math.round(v * 255))}) ${[10, 56, 63, 72, 80][i]}%`,
+    );
+    container.style.background = `linear-gradient(${stops})`;
+  }
   const ready = warmUp().then(
     (made) => {
       painter = made;
@@ -179,10 +193,13 @@ function openSheep(): Show {
     ready,
     enter(arriving, last) {
       if (painter) scene = new HillScene(container, painter, look, arriving, last?.body);
-      const showUI = () => {
-        ui = new TapeUI(container, toggleTheme);
-        stale = true;
-      };
+      if (ui) {
+        const fade = painter?.canvas.animate({ opacity: [0, 1] }, 300);
+        const clear = () => container.style.removeProperty("background");
+        if (fade) fade.onfinish = clear;
+        else clear();
+        return;
+      }
       const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       if (scene && arriving && !still) timer = window.setTimeout(showUI, CLOCK_AT * 1000);
       else showUI();

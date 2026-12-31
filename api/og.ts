@@ -3,8 +3,6 @@ import { feastOn } from "../src/feasts.js";
 
 /** scripts/og.mjs가 밑그림을 찍어 둔 해. 그 밖의 해에는 계절 그림에 날짜만 얹는다 */
 const YEAR = 2027;
-/** 말의 해의 마지막 날 */
-const HORSE = "2026-12-31";
 const SEASONS = ["spring", "summer", "autumn", "winter"];
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const SEOUL = 9 * 3600;
@@ -21,8 +19,9 @@ export async function GET(request: Request): Promise<Response> {
   const [year, month, day] = key.split("-").map(Number);
   const date = new Date(year, month - 1, day);
 
-  const own = key === HORSE || (year === YEAR && feastOn(date));
-  const name = own ? key : SEASONS[Math.floor(((date.getMonth() + 10) % 12) / 3)];
+  const own = year === YEAR && feastOn(date);
+  const season = SEASONS[Math.floor(((date.getMonth() + 10) % 12) / 3)];
+  const name = own ? key : year < YEAR ? `horse-${season}` : season;
   const text = `${key.slice(5).replace("-", ".")} ${WEEKDAYS[date.getDay()]}`;
 
   // 자정이 지나면 다음 날 그림이 되도록 그때까지만 보관한다

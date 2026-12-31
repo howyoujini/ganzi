@@ -14,13 +14,15 @@ const CHROME =
   process.env.CHROME ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const pad = (n) => String(n).padStart(2, "0");
 
+// 말의 해는 끝나서 계절 그림만 있으면 된다
+const old = year < 2027;
 const all = [
-  ["spring", `${year}-04-06`],
-  ["summer", `${year}-07-06`],
-  ["autumn", `${year}-10-20`],
-  ["winter", `${year}-01-12`],
-];
-for (let day = 1; day <= 366; day++) {
+  ["spring", "04-06"],
+  ["summer", "07-06"],
+  ["autumn", "10-20"],
+  ["winter", "01-12"],
+].map(([season, day]) => [`${old ? "horse-" : ""}${season}`, `${year}-${day}`]);
+for (let day = 1; day <= 366 && !old; day++) {
   const date = new Date(year, 0, day);
   const key = `${year}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
   if (date.getFullYear() === year && feastOn(date)) all.push([key, key]);
@@ -90,10 +92,18 @@ async function sheep(year) {
   };
 }
 
-/** 노을 위에 시계와 같은 글자로 년도를 크게 쓰고, 그 앞을 말이 가로질러 달린다 */
-async function horse(year) {
+/** 양과 같은 언덕과 하늘을 그날의 계절로 펼치고, 시계와 같은 글자로 쓴 년도 앞을 말이 가로질러 달린다 */
+async function horse(year, date) {
+  // 양이 넘던 울타리는 화면 밖으로 치운다
+  const gl = WebGL2RenderingContext.prototype;
+  const { shaderSource } = gl;
+  gl.shaderSource = function (shader, text) {
+    const at = "vec2 fence = (px - vec2(uRes.x * ";
+    shaderSource.call(this, shader, text.replace(`${at}0.5`, `${at}9.0`));
+  };
   const { Spirit } = await import(source("/3d/Spirit.ts"));
-  const { paletteAt } = await import(source("/2027/palette.ts"));
+  const { HillScene, warmUp } = await import(source("/2027/HillScene.ts"));
+  const { lookAt } = await import(source("/src/look.ts"));
   const { backdrop } = Spirit.prototype;
   const spirit = await new Promise((resolve) => {
     Spirit.prototype.backdrop = function () {
@@ -101,30 +111,62 @@ async function horse(year) {
       resolve(this);
     };
   });
+
+  const hill = HillScene.prototype;
+  hill.setTime = () => {};
+  Object.defineProperty(hill, "groundBase", { get: () => 572 });
+  hill.orbAt = () => [600, 350, 215, 0];
+  hill.herd = function () {
+    this.flock.clear();
+    this.signs.plain = 1;
+  };
+  const { container, simulator, air, renderer } = spirit;
+  const painter = await warmUp();
+  new HillScene(container, painter, lookAt({}, new Date(`${date}T14:00:00`)));
+
   // 점 사이가 벌어지지 않도록 다가가지 않고, 촘촘히 그린 그림을 통째로 키운다
   spirit.strain.feel = () => false;
-  spirit.renderer.setPixelRatio(3);
+  renderer.setPixelRatio(3);
   spirit.onResize();
-  // 크게 키운 눈송이는 얼룩처럼 보여서 뺀다
-  const { air } = spirit;
+  // 네 다리를 쭉 뻗은 순간에 멈춘다. 계절의 공기는 언덕이 그린다
+  Object.defineProperty(simulator, "pace", { get: () => 0 });
+  simulator.horse.beat = 0.17;
   const render = air.render.bind(air);
   air.render = (...all) => render(...all.with(4, -1));
-  // 흰 종이를 걷어 내고 말만 남긴다
-  document.body.insertAdjacentHTML(
-    "beforeend",
-    '<svg width="0" height="0"><filter id="cut" color-interpolation-filters="sRGB"><feColorMatrix values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 -9 0 9"/><feComponentTransfer><feFuncG type="gamma" exponent="1.5"/><feFuncB type="gamma" exponent="1.5"/></feComponentTransfer></filter></svg>',
+  const [scale, x, y] = [1.62, 62, -8];
+  const canvas = renderer.domElement;
+  // 흰 종이는 곱하면 사라지고 말만 남는다
+  canvas.style.cssText += `;position:absolute;inset:0;mix-blend-mode:multiply;filter:saturate(1.25) contrast(1.08);transform-origin:600px 315px;transform:translate(${x}px,${y}px) scale(${scale})`;
+  painter.canvas.insertAdjacentHTML(
+    "afterend",
+    `<b style="display:block !important;position:absolute;left:0;right:0;top:-34px;height:664px;text-align:center;text-indent:0.1em;font:400 470px/1 'Cormorant Garamond', Georgia, serif;letter-spacing:0.1em;color:#2a2a2a">${year}</b>`,
   );
-  const { style } = spirit.renderer.domElement;
-  style.cssText +=
-    ";position:absolute;inset:0;transform-origin:545px 392px;transform:translate(-5px,150px) scale(2.5);filter:url(#cut)";
-  const { sky, horizon, orb } = paletteAt("red", 0, 0);
-  const rgb = (color) => `rgb(${color.map((v) => Math.round(v * 255))})`;
-  const { container } = spirit;
-  container.style.background = `radial-gradient(60% 70% at 50% 85%, ${rgb(orb)}, transparent), linear-gradient(${rgb(sky)}, ${rgb(horizon)} 85%)`;
-  container.insertAdjacentHTML(
-    "afterbegin",
-    `<b style="display:block !important;position:absolute;left:0;right:0;top:-60px;text-align:center;text-indent:0.13em;font:400 500px/1 'Cormorant Garamond', Georgia, serif;letter-spacing:0.13em;color:#2a2a2a">${year}</b>`,
-  );
+  await new Promise((resolve) => setTimeout(resolve, 2000));
+
+  // 숫자가 말에 비치지 않게 말의 모양대로 오려 낸다
+  const mask = document.createElement("canvas");
+  mask.width = 1200;
+  mask.height = 630;
+  const ctx = mask.getContext("2d");
+  await new Promise((resolve) => {
+    const draw = air.render;
+    air.render = (...all) => {
+      draw(...all);
+      air.render = draw;
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, 1200, 630);
+      ctx.filter = "blur(2px)";
+      ctx.setTransform(scale, 0, 0, scale, 600 + x - 600 * scale, 315 + y - 315 * scale);
+      ctx.drawImage(canvas, 0, 0, 1200, 630);
+      resolve();
+    };
+  });
+  const pixels = ctx.getImageData(0, 0, 1200, 630);
+  for (let i = 0; i < pixels.data.length; i += 4) {
+    pixels.data[i + 3] = (pixels.data[i + 2] - 200) * 6;
+  }
+  ctx.putImageData(pixels, 0, 0);
+  painter.canvas.nextElementSibling.style.mask = `url(${mask.toDataURL()}) 0 34px / 1200px 630px no-repeat`;
 }
 
 async function shoot([name, date]) {
@@ -153,8 +195,8 @@ async function shoot([name, date]) {
     mobile: false,
   });
   await send("Page.navigate", { url: `${base}/?at=${date}T14:00:10&theme=light` });
-  const pose = date < "2027" ? horse : sheep;
-  await new Promise((resolve) => setTimeout(resolve, date < "2027" ? 6000 : 2500));
+  const pose = old ? horse : sheep;
+  await new Promise((resolve) => setTimeout(resolve, old ? 5000 : 2500));
   const day = new Date(`${date}T12:00:00`);
   const weekday = day.toLocaleDateString("en-US", { weekday: "short" });
   // 평일의 날짜는 api/og.ts가 같은 자리에 그날 적는다
@@ -166,7 +208,7 @@ async function shoot([name, date]) {
     awaitPromise: true,
     expression: `(async () => {
       const source = ${source};
-      await (${pose})("${date.slice(0, 4)}");
+      await (${pose})("${year}", "${date}");
       document.head.insertAdjacentHTML("beforeend", "<style>#container > :not(canvas) { display: none !important }</style>");
       document.body.insertAdjacentHTML("beforeend", \`<p style="position:fixed;z-index:9;top:18px;left:0;right:0;margin:0;text-align:center;white-space:pre;font:600 26px/32px 'Pretendard Variable', Pretendard, sans-serif;color:#2a0f14">${text}</p>\`);
       await document.fonts.ready;

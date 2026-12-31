@@ -344,9 +344,9 @@ export class HillScene {
   };
 
   private setTime(date: Date): void {
-    const time = this.poster
-      ? String(this.look.date.getFullYear())
-      : date.toTimeString().slice(0, 5);
+    // 포스터 가운데 휴대폰 배경화면만은 휴대폰의 시계가 놓일 자리를 비운다
+    const year = this.height > this.width * 2 ? " " : String(this.look.date.getFullYear());
+    const time = this.poster ? year : date.toTimeString().slice(0, 5);
     if (time === this.time) return;
     const ctx = this.digits.getContext("2d");
     if (!ctx) return;
