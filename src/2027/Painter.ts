@@ -15,7 +15,7 @@ export class Painter {
 
   /** 번역을 시키기만 하고 기다리지 않는다. 쓰기 전에 start를 부른다. */
   constructor(fragment: string) {
-    const gl = this.canvas.getContext("webgl2", { antialias: false, alpha: false });
+    const gl = this.canvas.getContext("webgl2", { antialias: false });
     if (!gl) throw new Error("WebGL2 not supported");
     this.gl = gl;
     this.program = gl.createProgram();

@@ -164,7 +164,11 @@ export class ZodiacPicker {
     });
     panel.addEventListener("change", (e) => {
       const { name, value } = e.target as HTMLInputElement;
-      if (name === "animal") this.read(value as AnimalId);
+      if (name === "animal") {
+        const id = value as AnimalId;
+        this.read(id);
+        if (animalOf(id).ready) this.pick({ animal: id });
+      }
       if (name === "color") this.pick({ color: value as ColorId });
       if (name === "theme") {
         this.pick({ theme: value === "auto" ? undefined : (value as Pins["theme"]) });
@@ -187,8 +191,6 @@ export class ZodiacPicker {
         this.openMonth(new Date(month.getFullYear(), month.getMonth() + step, 1));
       } else if (button.name === "day") {
         this.pick({ date: new Date(month.getFullYear(), month.getMonth(), Number(button.value)) });
-      } else if (button.name === "wear") {
-        this.pick({ animal: this.reading });
       }
     });
     this.find(".zodiac-days").addEventListener("keydown", (e) => {
@@ -207,7 +209,6 @@ export class ZodiacPicker {
     (this.panel.elements.namedItem("animal") as RadioNodeList).value = id;
     const animal = animalOf(id);
     const color = colorOf(this.look.color);
-    const state = id === this.look.animal ? "지금 그림" : "그림 준비 중";
     const year = nextYear(id, color.id, this.look.date.getFullYear());
     // 달라진 해설만 새로 써서, 화면 읽기 프로그램이 같은 말을 되풀이하지 않는다
     const tell = (of: string, html: string) => {
@@ -218,7 +219,7 @@ export class ZodiacPicker {
       "animal",
       `<b>${animal.hanja}</b>
       <strong>${animal.name}, ${animal.meaning}</strong>
-      ${animal.ready && id !== this.look.animal ? '<button type="button" name="wear">그림 바꾸기</button>' : `<small>${state}</small>`}
+      <small>${animal.ready ? "지금 그림" : "그림 준비 중"}</small>
       <span><small>${hoursOf(id)}</small> ${animal.story}</span>`,
     );
     tell(
@@ -324,11 +325,7 @@ export class ZodiacPicker {
     (elements.namedItem("theme") as RadioNodeList).value = pins.theme ?? "auto";
     if (!previous || !isSameDay(previous.date, look.date)) this.openMonth(look.date);
 
-    this.read(previous?.animal === look.animal ? this.reading : look.animal);
-
-    // 띠가 바뀌는 장면은 가리지 않는다
-    if (previous && previous.animal !== look.animal && this.panel.matches(":popover-open")) {
-      this.panel.hidePopover();
-    }
+    // 자정처럼 저절로 띠가 바뀌면 해설도 따라간다. 다른 띠를 읽던 중이면 그대로 둔다
+    this.read(!previous || this.reading === previous.animal ? look.animal : this.reading);
   }
 }

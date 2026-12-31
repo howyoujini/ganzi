@@ -37,11 +37,12 @@ export async function GET(request: Request): Promise<Response> {
   const src = await picture.arrayBuffer();
   const label = {
     position: "absolute",
-    top: 66,
+    top: 18,
     width: 1200,
     display: "flex",
     justifyContent: "center",
-    fontSize: 17,
+    fontSize: 26,
+    lineHeight: "32px",
     color: "#2a0f14",
   };
   const page = {

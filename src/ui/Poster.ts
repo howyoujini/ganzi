@@ -15,10 +15,10 @@ const GOALS = 3;
 const LETTERS = 20;
 const SANS = `"Pretendard Variable", Pretendard, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif`;
 const SERIF = `"Cormorant Garamond", Georgia, serif`;
-/** 목표에만 쓰는 글꼴. 날짜와 공휴일은 화면의 시계와 같다. 말은 붓끝이 가늘게 빠지는 글자, 양은 털처럼 둥글고 통통한 글자. 뒤의 숫자는 크기를 맞추는 배율이다 */
+/** 목표에만 쓰는 글꼴. 날짜와 공휴일은 화면의 시계와 같다. 말은 붓끝이 가늘게 빠지는 글자, 양은 획이 부드럽고 도톰한 바탕체 */
 const TYPE = {
-  horse: [`Diphylleia, "Apple SD Gothic Neo", "Malgun Gothic", serif`, 400, 1],
-  sheep: [`Dongle, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif`, 700, 1.6],
+  horse: [`Diphylleia, "Apple SD Gothic Neo", "Malgun Gothic", serif`, 400],
+  sheep: [`"Gowun Batang", "Apple SD Gothic Neo", "Malgun Gothic", serif`, 700],
 } as const;
 
 const radios = (name: string, options: [string, string][]) =>
@@ -220,9 +220,8 @@ export class Poster {
 
     const { date } = look;
     const feast = look.feast?.name ?? "";
-    const [family, weight, scale] = TYPE[look.animal as keyof typeof TYPE];
-    const type = (size: number, text: string) =>
-      this.font(`${weight} ${size * scale}px ${family}`, text);
+    const [family, weight] = TYPE[look.animal as keyof typeof TYPE];
+    const type = (size: number, text: string) => this.font(`${weight} ${size}px ${family}`, text);
     let ink = look.dark ? "#f4eee8" : "#2a2a2a";
     if (look.animal === "horse") {
       ctx.fillStyle = ink;

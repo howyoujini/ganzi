@@ -51,7 +51,6 @@ export class Particles {
         uDye: { value: new THREE.Vector3() },
         uTime: { value: 0 },
         uOnWhite: { value: 0 },
-        uAway: { value: 0 },
       },
       vertexShader: particlesVert,
       fragmentShader: particlesFrag,
@@ -81,11 +80,6 @@ export class Particles {
     this.material.uniforms.color3.value = this.settings.color3;
     this.material.uniforms.hoverColor.value = this.settings.hoverColor;
     this.material.uniforms.pointSize.value = this.settings.pointSize;
-  }
-
-  /** 바람에 먼지로 흩어진 정도 */
-  blow(away: number): void {
-    this.material.uniforms.uAway.value = away;
   }
 
   /** 태극, 등불, 무궁화 빛으로 물든 정도 */
