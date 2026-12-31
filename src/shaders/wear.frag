@@ -36,6 +36,10 @@ void main() {
     vec2 q = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * p;
     shape = step(grain, 1.0 - smoothstep(0.7, 1.05, abs(q.y) / max(0.5 * (1.0 - q.x * q.x), 0.001)));
     color = mix(vec3(0.80, 0.32, 0.10), vec3(0.97, 0.70, 0.18), vTone) * (1.0 - 0.35 * step(abs(q.y), 0.06));
+  } else if (vKind > 6.5) {
+    float r = length(p);
+    shape = float(grain < (vTone < 0.5 ? pow(max(1.0 - r, 0.0), 2.4) * 0.6 : smoothstep(1.0, 0.2, r)));
+    color = mix(vec3(1.0, 0.78, 0.38), vec3(1.0, 0.95, 0.76), vTone);
   } else {
     float line = min(min(stroke(p, vec2(-0.55, 0.55), vec2(0.55, 0.55)), stroke(p, vec2(0.55, 0.55), vec2(-0.55, -0.55))),
                      stroke(p, vec2(-0.55, -0.55), vec2(0.55, -0.55)));

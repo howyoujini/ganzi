@@ -4,6 +4,7 @@ uniform float uTime;
 uniform float uPixel;
 uniform vec4 uSeason;
 uniform vec3 uFeel; // 추위, 더위, 졸음
+uniform float uStar;
 uniform vec3 uCrest, uThroat, uNear, uFar, uNose, uBrow, uPoll;
 varying float vKind;
 varying float vTone;
@@ -80,6 +81,13 @@ void main() {
     size = flower ? 5.8 + seed.z * 2.0 : 5.4 + seed.z * 1.6;
     vAlpha = flower ? uSeason.x : uSeason.z;
     vTone = seed.y;
+  } else if (vKind > 6.5) {
+    // 앞서가는 별빛 하나. 좁은 화면에서는 머리 위에 뜬다. 첫 점은 빛무리다
+    at = projectionMatrix[1][1] > projectionMatrix[0][0] ? uNose + vec3(0.0, 11.0, -31.0) : uPoll + vec3(2.0, 27.0, 1.0);
+    at.y += 1.5 * sin(uTime * 1.6);
+    vTone = step(0.5, seed.x);
+    size = mix(46.0, 9.0, vTone);
+    vAlpha = uStar;
   } else {
     float p = fract(uTime * 0.2 + seed.x);
     at = uPoll + vec3(2.0, 5.0 + 17.0 * p, -7.0 - 9.0 * p - 1.5 * sin(p * 9.0));

@@ -96,7 +96,7 @@ function openHorse(): Show {
   return {
     update(look) {
       ui.setDark(look.dark);
-      ui.update(look.date);
+      ui.update(look.date, look.feast?.name);
       horse?.setLook(look);
     },
     leave() {
@@ -141,7 +141,7 @@ function openSheep(look: Look, handoff?: Handoff): Show {
       scene?.setLook(look);
       ui?.setThread(colorOf(look.color).thread);
       ui?.setNight(look.dark);
-      ui?.update(look.date);
+      ui?.update(look.date, look.feast);
     },
     leave() {
       left = true;

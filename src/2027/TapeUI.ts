@@ -1,3 +1,4 @@
+import { type Feast, isStill } from "../feasts";
 import { now } from "../utils/now";
 import "./tape.css";
 
@@ -64,10 +65,13 @@ export class TapeUI {
     this.button.setAttribute("aria-pressed", String(night));
   }
 
-  update(date: Date): void {
+  /** 공휴일 이름은 라벨의 소재 자리에 수놓는다 */
+  update(date: Date, feast?: Feast): void {
     if (date.toDateString() !== this.shownDay) {
       this.shownDay = date.toDateString();
-      const [year, day] = this.label.querySelectorAll("b, span");
+      const [year, day, note] = this.label.querySelectorAll("b, span, small");
+      note.textContent = feast?.name ?? "양 100%";
+      note.toggleAttribute("data-feast", Boolean(feast));
       year.textContent = String(date.getFullYear());
       const weekday = date.toLocaleDateString("en-US", { weekday: "short" });
       day.textContent = `${pad(date.getMonth() + 1)}.${pad(date.getDate())} ${weekday}`;
@@ -86,7 +90,7 @@ export class TapeUI {
 
     const clock = `${pad(time.getHours())}:${pad(time.getMinutes())}`;
     if (this.timeText.textContent !== clock) this.timeText.textContent = clock;
-    const count = `이번 분 ${time.getSeconds() + 1}번째 양`;
+    const count = isStill(feast) ? "" : `이번 분 ${time.getSeconds() + 1}번째 양`;
     if (this.count.textContent !== count) this.count.textContent = count;
   }
 

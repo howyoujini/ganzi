@@ -18,6 +18,7 @@ export class Air {
   private material: THREE.ShaderMaterial;
   private season = -1;
   private amount = 0;
+  private dull = new THREE.Color();
 
   constructor() {
     const geometry = new THREE.BufferGeometry();
@@ -56,6 +57,7 @@ export class Air {
     flow: number,
     season: number,
     onWhite: boolean,
+    grey: number,
   ): void {
     const { uniforms } = this.material;
     // 앞 계절이 다 사라진 뒤에 다음 계절이 들어온다
@@ -69,6 +71,10 @@ export class Air {
     this.mesh.geometry.setDrawRange(0, count);
     uniforms.uTintA.value.setHex(a, THREE.LinearSRGBColorSpace);
     uniforms.uTintB.value.setHex(b, THREE.LinearSRGBColorSpace);
+    // 현충일에는 풀빛도 함께 가라앉는다
+    for (const { value } of [uniforms.uTintA, uniforms.uTintB]) {
+      value.lerp(this.dull.setScalar(value.r * 0.3 + value.g * 0.6 + value.b * 0.1), 0.75 * grey);
+    }
     uniforms.uSeason.value = this.season;
     uniforms.uAmount.value = this.amount;
     uniforms.uPixel.value = renderer.domElement.height;

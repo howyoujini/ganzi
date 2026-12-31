@@ -15,15 +15,18 @@ uniform vec3 uSky, uHorizon, uBleed, uFar, uMid, uFront;
 uniform vec3 uWoolDeep, uWool, uWoolLight, uWoolShine, uFace, uEye, uOrb, uOrbLight;
 uniform vec3 uCoat;       // 전환이 시작될 때 말의 털색
 
-uniform vec4 uOrbAt;      // xy 위치, z 반지름
+uniform vec4 uOrbAt;      // xy 위치, z 반지름, w 별빛이 된 정도
 uniform float uGlowX;     // 커서를 따라오는 빛의 가로 위치
 uniform float uGround;    // 앞 언덕의 기준 높이(위에서부터)
 uniform float uDrop;      // 자정 전환에서 언덕이 아직 덜 올라온 정도
 uniform vec4 uFlock[16];  // 발밑 xy, 기울기, 크기
 uniform vec4 uPose[16];   // 걸음, 눈 뜬 정도, 시선 xy
-uniform vec4 uMood[16];   // 저마다 다른 박자, 조는 정도
+uniform vec4 uMood[16];   // 저마다 다른 박자, 조는 정도, 엎드린 정도, 고개 숙인 정도
 uniform vec3 uFeel;       // 추위, 더위, 졸음
 uniform vec3 uScarf;
+uniform vec3 uDye;        // 공휴일의 털빛: 태극, 등불, 무궁화
+uniform float uBeam;      // 하늘에서 내려온 빛줄기
+uniform float uPlain;     // 공휴일에는 0이 되어 입고 꽂은 것을 걷는다
 uniform float uInk;       // 다리와 얼굴이 나타난 정도
 
 uniform float uDigitScale;
@@ -88,6 +91,21 @@ vec3 woolColor(vec3 normal, vec2 px, float grain, float warmth) {
   color = mix(color, snowColor(grain), uSeason.w * 0.92 * smoothstep(0.52, 0.8, normal.y + (grain - 0.5) * 0.45));
   // 아래쪽에는 언덕의 붉은빛이 되비친다
   return color + uHorizon * max(-normal.y, 0.0) * 0.12 * grain;
+}
+
+/** 공휴일에는 털이 스스로 물든다. heart는 속 0에서 겉 1, line은 위가 +다 */
+vec3 dyeWool(vec3 wool, float heart, float line, float grain) {
+  if (uDye.x + uDye.y + uDye.z < 0.01) return wool;
+  const vec3 LUMA = vec3(0.3, 0.6, 0.1);
+  float shade = clamp(dot(wool, LUMA) / dot(uWool, LUMA), 0.5, 1.5);
+  float stray = (grain - 0.5) * 0.7;
+  vec3 pole = mix(vec3(0.10, 0.31, 0.80), vec3(0.88, 0.13, 0.20), smoothstep(-0.45, 0.45, line + stray));
+  float core = smoothstep(1.0, 0.1, heart + stray * 0.5 + 0.05 * sin(uTime * 1.3));
+  vec3 lamp = mix(vec3(0.90, 0.27, 0.10) * shade, vec3(1.0, 0.86, 0.46), core);
+  vec3 petal = mix(vec3(0.72, 0.04, 0.26), vec3(0.98, 0.62, 0.76), smoothstep(0.2, 0.95, heart + stray * 0.6)) * mix(shade, 1.0, 0.45);
+  wool = mix(wool, pole * mix(shade, 1.0, 0.25), uDye.x);
+  wool = mix(wool, lamp, uDye.y);
+  return mix(wool, petal, uDye.z);
 }
 
 float hillTop(float x, float base, float wave, float len, float speed) {
@@ -227,11 +245,22 @@ void main() {
   // --- 해와 달
   vec2 o = (px - uOrbAt.xy) / uOrbAt.z;
   float od = length(o);
-  color = mix(color, uOrb, smoothstep(0.15, 1.0, exp(-od * od * 0.42) + dither) * 0.45 * rise);
+  color = mix(color, uOrb, smoothstep(0.15, 1.0, exp(-od * od * 0.42) + dither) * 0.45 * rise * (1.0 - uOrbAt.w));
+  // 별빛은 가운데가 작고 빛무리가 넓다
+  vec3 starlight = mix(vec3(1.0, 0.74, 0.16), vec3(1.0, 0.98, 0.86), uNight);
+  color = mix(color, starlight, step(grain, 0.95 * exp(-od * 0.26) * (0.92 + 0.08 * sin(uTime * 1.6))) * uOrbAt.w);
   float shimmer = uNight < 0.5 ? 0.03 * sin(atan(o.y, o.x) * 9.0 + uTime * 1.5) : 0.0;
   float disc = step(grain, smoothstep(1.14, 0.9, od + shimmer));
   vec3 orb = mix(uOrb, uOrbLight, smoothstep(0.1, 1.0, 0.55 + dot(o, vec2(-0.35, 0.6)) + (grain2 - 0.5) * 0.5));
-  color = mix(color, orb, disc);
+  color = mix(color, mix(orb, starlight, uOrbAt.w), disc);
+
+  // --- 개천절: 하늘에서 울타리로 내려오는 빛 한 줄기
+  vec2 ray = vec2(px.x - uRes.x * 0.5, px.y - groundTop(uRes.x * 0.5)) / uUnit;
+  if (uBeam > 0.01) {
+    float fall = 1.0 - max(ray.y, 0.0) * uUnit / (uRes.y - groundTop(uRes.x * 0.5));
+    float across = 1.0 - abs(ray.x) / mix(26.0, 118.0, clamp(fall, 0.0, 1.0));
+    color = mix(color, vec3(1.0, 0.96, 0.80), step(grain, smoothstep(0.0, 0.75, across) * mix(0.92, 0.6, uNight) * uBeam));
+  }
 
   // --- 언덕
   float sink = uDrop * uRes.y;
@@ -271,6 +300,9 @@ void main() {
     // 한 글자의 두 짝: 왼짝은 그늘 쪽, 오른짝은 빛 쪽으로 기운다
     float side = fresh ? texture(uDigitsTo, uv + spray * 9.0 / uRes).g : texture(uDigitsFrom, uv + spray * 9.0 / uRes).g;
     vec3 wool = woolColor(normal, px, grain2, mix(-0.09, 0.12, side));
+    // 숫자도 같은 털이라 함께 물든다
+    float wave = (px.y / uRes.y - 0.6) * 7.0 + sin(px.x / uRes.x * 7.0 + uTime * 0.6) * 0.45;
+    wool = dyeWool(wool, clamp(away, 0.0, 1.0), wave, grain2);
     color = mix(color, wool, step(grain, density));
   }
 
@@ -287,6 +319,11 @@ void main() {
     }
   }
   litter(color, vec2(px.x, ground - px.y) / uUnit, grain);
+  // 빛줄기가 닿은 땅
+  if (uBeam > 0.01) {
+    vec2 pool = vec2(ray.x, (px.y - ground) / uUnit + 10.0) / vec2(135.0, 20.0);
+    color = mix(color, uOrbLight, step(grain, smoothstep(1.0, 0.1, length(pool)) * 0.62 * uBeam));
+  }
 
   // --- 손이 지나간 자리: 노랑 → 살구 → 하늘빛 알갱이로 식는다
   float warm = comb.z;
@@ -307,7 +344,8 @@ void main() {
   // --- 양
   int nearest = 0;
   for (int i = 1; i < 16; i++) {
-    if (abs(px.x - uFlock[i].x) < abs(px.x - uFlock[nearest].x)) nearest = i;
+    // 작은 양은 좁은 자리만 차지해야 옆의 큰 양이 잘리지 않는다
+    if (abs(px.x - uFlock[i].x) / uFlock[i].w < abs(px.x - uFlock[nearest].x) / uFlock[nearest].w) nearest = i;
   }
   vec4 sheep = uFlock[nearest];
   vec4 pose = uPose[nearest];
@@ -323,7 +361,8 @@ void main() {
   vec2 still = (px - sheep.xy) / size;
   if (abs(still.x) < 62.0 && still.y > -30.0 && still.y < 80.0) {
     mat2 upright = rot(-sheep.z);
-    vec2 local = upright * still;
+    float lying = uMood[nearest].z;
+    vec2 local = upright * still + vec2(0.0, lying * 11.0);
     // 알갱이가 몸에 붙어서 함께 걷는다
     vec2 own = floor(local * size / CELL);
     float fleck = hash(own + 57.0);
@@ -336,12 +375,14 @@ void main() {
     float beat = uMood[nearest].x;
     float doze = uMood[nearest].y;
     vec2 nod = local + vec2(0.0, doze * (2.6 + 1.8 * sin(uTime * 1.7 + beat * 20.0)));
+    const vec2 NAPE = vec2(10.0, 28.0);
+    nod = NAPE + rot(uMood[nearest].w * 0.95) * (nod - NAPE);
 
     // 다리
     float legs = 1e3;
     for (int i = 0; i < 4; i++) {
       float swing = sin(pose.x + LEG_PHASE[i]) * 7.0;
-      legs = min(legs, capsule(local, vec2(LEGS[i], 15.0), vec2(LEGS[i] + swing, 0.0)));
+      legs = min(legs, capsule(local, vec2(LEGS[i], 15.0), vec2(LEGS[i] + swing * (1.0 - lying), lying * 12.0)));
     }
     color = mix(color, uFace, smoothstep(2.3 + px1, 2.3 - px1, legs + inkFuzz * 0.6) * uInk);
 
@@ -369,7 +410,9 @@ void main() {
     vec3 normal = normalize(vec3(bulge, sqrt(max(1.0 - dot(bulge, bulge), 0.03))));
     float density = smoothstep(5.2, -3.4, surface);
     density = density * density * 1.25;
-    vec3 wool = mix(woolColor(normal, px, fleck2, -0.05), ember, smoothstep(0.05, 0.9, warm) * 0.5 * fleck);
+    vec3 fleece = dyeWool(woolColor(normal, px, fleck2, -0.05), length(whole) * 1.1,
+                          whole.y * 1.4 + 0.35 * sin(whole.x * 3.0 + uTime * 0.7 + beat * 6.3), fleck2);
+    vec3 wool = mix(fleece, ember, smoothstep(0.05, 0.9, warm) * 0.5 * fleck);
     float alpha = step(fleck, density);
 
     // 자정: 말의 점들이 흩날렸다가 양털로 모인다
@@ -377,7 +420,7 @@ void main() {
     color = mix(color, wool, alpha * (1.0 - asHorse));
 
     // 겨울 목도리: 목을 감고, 한 자락은 뒤로 나부낀다
-    if (uSeason.w > 0.01) {
+    if (uSeason.w * uPlain > 0.01) {
       float flap = uTime * 4.5 + beat * 6.3;
       vec2 a = vec2(15.0, 22.0), b = vec2(5.0, 18.0 + 1.6 * sin(flap)), c = vec2(-6.0, 17.0 + 3.6 * sin(flap - 1.3));
       float tail = min(capsule(local, a, b), capsule(local, b, c)) - 3.5;
@@ -386,7 +429,7 @@ void main() {
       float along = wrap < tail ? nod.y - nod.x * 0.35 : local.x;
       vec3 yarn = mix(uScarf, uWoolShine, 0.9 * smoothstep(0.1, -0.1, abs(fract(along / 8.5) - 0.5) - 0.13));
       yarn *= 0.74 + 0.3 * smoothstep(0.0, -3.0, knit) + (fleck2 - 0.5) * 0.22 - 0.16 * uNight;
-      color = mix(color, yarn, step(fleck, smoothstep(0.7, -0.7, knit) * uSeason.w * uInk));
+      color = mix(color, yarn, step(fleck, smoothstep(0.7, -0.7, knit) * uSeason.w * uPlain * uInk));
     }
 
     // 얼굴, 귀, 이마 털
@@ -398,7 +441,7 @@ void main() {
     float tongue = oval(f - vec2(2.4, -9.4 + 0.8 * sin(uTime * 9.0 + beat * 6.3)), vec2(2.5, 4.2));
     vec3 skin = mix(uFace, uWool, smoothstep(0.4, 1.3, dot(f, vec2(-0.03, 0.075)) + fleck2 * 0.5) * 0.3);
     color = mix(color, skin, smoothstep(px1, -px1, min(head, ear) + inkFuzz) * uInk);
-    color = mix(color, vec3(1.0, 0.56, 0.60), smoothstep(px1, -px1, tongue + inkFuzz * 0.5) * uInk * smoothstep(0.3, 0.7, uFeel.y));
+    color = mix(color, vec3(1.0, 0.56, 0.60), smoothstep(px1, -px1, tongue + inkFuzz * 0.5) * uInk * smoothstep(0.3, 0.7, uFeel.y) * uPlain);
     vec2 eyes = f - look * vec2(1.3, 1.0) - vec2(1.0, 0.6);
     eyes.x = abs(eyes.x) - 2.9;
     float open = oval(eyes, vec2(1.75, max(2.7 * pose.y, 0.25)));
@@ -406,16 +449,16 @@ void main() {
     vec2 lock = nod + puffed * 0.8 - vec2(23.5, 38.5);
     float curlEdge = step(fleck, smoothstep(6.6, 3.6, length(lock)));
     vec2 ln = lock / 6.4;
-    color = mix(color, woolColor(normalize(vec3(ln, 0.75)), px, fleck2, 0.05), curlEdge * uInk);
+    color = mix(color, dyeWool(woolColor(normalize(vec3(ln, 0.75)), px, fleck2, 0.05), 0.85, 1.0, fleck2), curlEdge * uInk);
 
     // 봄에는 귀 옆에 꽃을 꽂고, 가을에는 머리에 낙엽이 앉는다
     if (uSeason.x > 0.01 && beat < 0.75) {
       vec4 flower = blossom(nod - vec2(18.5, 42.0), 6.2, beat * 9.0, beat);
-      color = mix(color, flower.rgb, step(fleck, flower.a * uSeason.x * uInk));
+      color = mix(color, flower.rgb, step(fleck, flower.a * uSeason.x * uPlain * uInk));
     }
     if (uSeason.z > 0.01 && beat < 0.75) {
       vec2 q = rot(-0.5 + beat) * (nod - vec2(20.0, 45.0)) / 1.35;
-      color = mix(color, leafColor(q, 0.35 + beat * 0.8), step(fleck, smoothstep(1.2, 0.8, leaf(q)) * uSeason.z * uInk));
+      color = mix(color, leafColor(q, 0.35 + beat * 0.8), step(fleck, smoothstep(1.2, 0.8, leaf(q)) * uSeason.z * uPlain * uInk));
     }
 
     // 땀방울
@@ -424,7 +467,7 @@ void main() {
       vec2 d = nod - vec2(27.0 - float(i) * 5.0, 42.0) - vec2((float(i) - 1.6) * 9.0 * p, 24.0 * p - 34.0 * p * p);
       float drop = length(vec2(d.x * (1.0 + max(d.y, 0.0) * 0.45), d.y * 0.72)) - 2.4;
       vec3 water = mix(vec3(0.24, 0.64, 0.94), vec3(0.92, 0.98, 1.0), smoothstep(1.3, 0.3, length(d - vec2(-0.5, 0.3))));
-      color = mix(color, water, smoothstep(px1, -px1, drop) * step(p, 0.88) * smoothstep(0.1, 0.5, uFeel.y) * uInk);
+      color = mix(color, water, smoothstep(px1, -px1, drop) * step(p, 0.88) * smoothstep(0.1, 0.5, uFeel.y) * uPlain * uInk);
     }
 
     // 하얀 입김
@@ -437,7 +480,7 @@ void main() {
       float p = fract(uTime * 0.26 + float(i) * 0.5 + beat);
       vec2 z = (nod - vec2(35.0 + 8.0 * p + 1.5 * sin(p * 9.0), 41.0 + 25.0 * p)) / (2.2 + 2.4 * p);
       float strokes = min(min(capsule(z, vec2(-1.0, 1.0), vec2(1.0, 1.0)), capsule(z, vec2(1.0, 1.0), vec2(-1.0, -1.0))), capsule(z, vec2(-1.0, -1.0), vec2(1.0, -1.0)));
-      color = mix(color, uWoolShine, smoothstep(0.42, 0.26, strokes) * sin(p * 3.1416) * doze * uInk);
+      color = mix(color, uWoolShine, smoothstep(0.42, 0.26, strokes) * sin(p * 3.1416) * doze * uPlain * uInk);
     }
   }
 

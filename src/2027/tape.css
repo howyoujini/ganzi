@@ -105,6 +105,12 @@
   padding-top: 7px;
   border-top: 1px solid rgb(42 15 20 / 0.2);
   font-size: 11px;
+  word-break: keep-all;
+}
+.y27-label small[data-feast] {
+  color: var(--thread);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 /* 낮과 밤을 바꾸는 단추 */

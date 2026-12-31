@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { Signs } from "../feasts";
 import wearFrag from "../shaders/wear.frag";
 import wearVert from "../shaders/wear.vert";
 import type { Simulator } from "./Simulator";
@@ -12,6 +13,7 @@ const COUNTS = [
   8, // 갈기에 꽂은 꽃
   5, // 갈기에 앉은 낙엽
   3, // 잠꼬대
+  2, // 별빛: 빛무리와 한가운데
 ];
 
 const WHITE = new THREE.Color(1, 1, 1);
@@ -55,6 +57,7 @@ export class Wear {
         uMist: { value: new THREE.Color() },
         uCoat: { value: new THREE.Color() },
         uShine: { value: new THREE.Color() },
+        uStar: { value: 0 },
       },
       vertexShader: wearVert,
       fragmentShader: wearFrag,
@@ -71,6 +74,7 @@ export class Wear {
     dt: number,
     season: number[],
     feel: number[],
+    signs: Signs,
     scarf: string,
     coat: number,
     shine: number,
@@ -81,8 +85,11 @@ export class Wear {
     this.mesh.visible = simulator.follow(uniforms);
     uniforms.uTime.value += dt;
     uniforms.uPixel.value = bufferHeight;
-    uniforms.uSeason.value.fromArray(season);
-    uniforms.uFeel.value.fromArray(feel);
+    // 공휴일에는 목도리와 꽃, 낙엽, 땀, 잠꼬대를 걷고 그날의 그림 하나만 남긴다
+    const plain = 1 - Math.max(...Object.values(signs));
+    uniforms.uSeason.value.fromArray(season).multiplyScalar(plain);
+    uniforms.uFeel.value.set(feel[0], feel[1] * plain, feel[2] * plain);
+    uniforms.uStar.value = signs.star;
     uniforms.uScarf.value.setStyle(scarf, THREE.LinearSRGBColorSpace);
     uniforms.uCoat.value.setHex(coat, THREE.LinearSRGBColorSpace);
     uniforms.uShine.value.setHex(shine, THREE.LinearSRGBColorSpace);

@@ -1,3 +1,4 @@
+import { feastOn } from "../feasts";
 import { isSameDay, type Look, type Pins, SEASONS } from "../look";
 import { now } from "../utils/now";
 import {
@@ -21,6 +22,7 @@ const icon = (path: string) =>
 
 /** 날짜, 띠, 색, 밝기를 따로따로 고르는 칩. 고른 값만 알리고 스스로 기억하지 않는다. */
 export class ZodiacPicker {
+  private bar = document.createElement("div");
   private button = document.createElement("button");
   private panel = document.createElement("form");
   private look: Look | null = null;
@@ -33,7 +35,17 @@ export class ZodiacPicker {
     container: HTMLElement,
     private onPick: (pins: Pins) => void,
   ) {
-    const { button, panel } = this;
+    const { bar, button, panel } = this;
+    const today = document.createElement("button");
+    today.type = "button";
+    today.textContent = "Today";
+    today.addEventListener("click", () => {
+      this.pick({ date: undefined });
+      // 이미 오늘이어도, 다른 달을 넘겨 보던 캘린더는 이번 달로 돌아온다
+      this.openMonth(now());
+    });
+    bar.className = "zodiac-bar";
+    bar.append(button, today);
     button.type = "button";
     button.className = "zodiac-open";
     button.innerHTML = `<span class="zodiac-dot"></span><span></span>${icon("m6 9 6 6 6-6")}`;
@@ -45,7 +57,6 @@ export class ZodiacPicker {
       <div class="zodiac-month">
         <select name="year" aria-label="연도"></select>
         <span aria-live="polite"></span>
-        <button type="button" name="today">Today</button>
         <button type="button" name="previous" aria-label="이전 달">${icon("m15 18-6-6 6-6")}</button>
         <button type="button" name="next" aria-label="다음 달">${icon("m9 18 6-6-6-6")}</button>
       </div>
@@ -71,7 +82,7 @@ export class ZodiacPicker {
       </fieldset>
       <p aria-live="polite"></p>`;
     this.listen();
-    container.append(button, panel);
+    container.append(bar, panel);
   }
 
   private find<T extends HTMLElement>(selector: string): T {
@@ -111,10 +122,6 @@ export class ZodiacPicker {
       if (button.name === "previous" || button.name === "next") {
         const step = button.name === "next" ? 1 : -1;
         this.openMonth(new Date(month.getFullYear(), month.getMonth() + step, 1));
-      } else if (button.name === "today") {
-        this.pick({ date: undefined });
-        // 이미 오늘인데 다른 달을 넘겨 보던 중이어도 이번 달로 돌아온다
-        this.openMonth(now());
       } else if (button.name === "day") {
         this.pick({ date: new Date(month.getFullYear(), month.getMonth(), Number(button.value)) });
       }
@@ -167,8 +174,10 @@ export class ZodiacPicker {
     days.style.setProperty("--first", String(month.getDay() + 1));
     days.innerHTML = chosen
       .map((pressed, i) => {
-        const current = isSameDay(new Date(year, month.getMonth(), i + 1), today);
-        return `<button type="button" name="day" value="${i + 1}" tabindex="${i === reachable ? 0 : -1}" aria-pressed="${pressed}"${current ? ' aria-current="date"' : ""} aria-label="${month.getMonth() + 1}월 ${i + 1}일">${i + 1}</button>`;
+        const date = new Date(year, month.getMonth(), i + 1);
+        const current = isSameDay(date, today);
+        const feast = feastOn(date)?.name;
+        return `<button type="button" name="day" value="${i + 1}" tabindex="${i === reachable ? 0 : -1}" aria-pressed="${pressed}"${current ? ' aria-current="date"' : ""}${feast ? ` data-feast title="${feast}"` : ""} aria-label="${month.getMonth() + 1}월 ${i + 1}일${feast ? `, ${feast}` : ""}">${i + 1}</button>`;
       })
       .join("");
     if (focused) days.querySelector<HTMLElement>(`[value="${focused}"]`)?.focus();
@@ -184,15 +193,22 @@ export class ZodiacPicker {
     this.look = look;
 
     const { era } = zodiacOf(look.date.getFullYear());
-    const { swatch, name: colorName } = colorOf(look.color);
+    const { swatch, thread, name: colorName } = colorOf(look.color);
     const name = `${colorName} ${animalOf(look.animal).name}`;
     const [dot, label] = this.button.querySelectorAll("span");
     dot.style.setProperty("--c", swatch);
     label.textContent = name;
     this.button.setAttribute("aria-label", `${name}, 날짜와 띠, 색, 밝기 고르기`);
-    this.button.dataset.theme = this.panel.dataset.theme = look.dark ? "dark" : "light";
+    // 칩과 캘린더도 그림과 같은 재료로 만든다. 말은 가는 선의 종이, 양은 실로 꿰맨 천
+    for (const part of [this.bar, this.panel]) {
+      part.dataset.theme = look.dark ? "dark" : "light";
+      part.dataset.animal = look.animal;
+      part.style.setProperty("--thread", thread);
+    }
 
-    this.find("p").textContent = `${era}, ${SEASONS[look.season]}`;
+    this.find("p").textContent = [era, SEASONS[look.season], look.feast?.name]
+      .filter(Boolean)
+      .join(", ");
     const { elements } = this.panel;
     (elements.namedItem("animal") as RadioNodeList).value = look.animal;
     (elements.namedItem("color") as RadioNodeList).value = look.color;

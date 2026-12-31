@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { signsOf } from "../feasts";
 import positionFrag from "../shaders/position.frag";
 import throughVert from "../shaders/through.vert";
 import { MeshSampler } from "../utils/MeshSampler";
@@ -56,6 +57,12 @@ export class Simulator {
   season = [0, 0, 0, 0];
   /** 추위, 더위, 졸음 */
   feel = [0, 0, 0];
+  /** 공휴일의 그림이 나타난 정도 */
+  signs = signsOf();
+  /** 엎드린 정도. 쉬는 날과 세배하는 날 */
+  private get down(): number {
+    return Math.min(1, this.signs.rest + this.signs.bow);
+  }
 
   constructor(renderer: THREE.WebGLRenderer, amount: number = 256 * 256) {
     this.fboHelper = new FBOHelper(renderer);
@@ -138,16 +145,20 @@ export class Simulator {
     }
   }
 
-  /** 달리는 빠르기. 더우면 처지고, 졸리면 꿈속처럼 느려진다. */
+  /** 달리는 빠르기. 더우면 처지고, 졸리면 꿈속처럼 느려진다. 쉬는 날에는 바람만 잔잔히 분다. */
   get pace(): number {
     const [, heat, sleepy] = this.feel;
-    return 1 + 0.12 * this.season[0] - 0.3 * heat - 0.5 * sleepy;
+    const { grey } = this.signs;
+    const run = 1 + 0.12 * this.season[0] - 0.3 * heat - 0.5 * sleepy;
+    return run * (1 - 0.5 * grey) * (1 - 0.65 * this.down);
   }
 
   /** 모델 좌표에서 계절과 졸음에 맞는 자세를 더한다. 머리는 +z, 등은 +y */
   private pose(vertex: THREE.Vector3, time: number): void {
     const [cold, heat, sleepy] = this.feel;
     const [spring, , autumn] = this.season;
+    const { grey, bow } = this.signs;
+    const rest = this.down;
     const { smoothstep } = THREE.MathUtils;
 
     // 천고마비: 가을에는 배가 둥글게 살찐다
@@ -156,7 +167,11 @@ export class Simulator {
     vertex.y += (vertex.y - 112) * autumn * belly * (vertex.y < 112 ? 0.5 : 0.1);
 
     // 졸거나 지치면 목이 앞으로 꺾이고, 졸 때는 꾸벅거린다
-    const nod = sleepy * (0.42 + 0.14 * Math.sin(time * 1.5)) + heat * 0.2;
+    const nod =
+      sleepy * (0.42 + 0.14 * Math.sin(time * 1.5)) * (1 - 0.5 * rest) +
+      heat * 0.2 +
+      grey * 0.4 +
+      this.greet(time) * bow;
     const neck = smoothstep(vertex.z, 38, 92) * smoothstep(vertex.y, 104, 124);
     if (neck > 0 && nod > 0) {
       const angle = nod * neck;
@@ -165,11 +180,23 @@ export class Simulator {
       vertex.z = 42 + z * Math.cos(angle) + y * Math.sin(angle);
     }
 
+    // 쉬는 날과 세배하는 날에는 다리를 접고 엎드려 천천히 숨을 쉰다
+    if (rest > 0.001) {
+      const leg = 64 - vertex.y;
+      if (leg > 0) {
+        vertex.y += leg * 0.94 * rest;
+        vertex.z *= 1 - 0.25 * rest * Math.min(1, leg / 40);
+      } else {
+        vertex.y += Math.sin(time * 1.5) * 1.6 * rest * Math.min(1, -leg / 40);
+      }
+      vertex.y -= (56 + 0.45 * Math.max(0, -62 - vertex.z)) * rest;
+    }
+
     // 추우면 이따금 몸서리를 치고, 봄에는 한 걸음마다 더 높이 뛴다
     const chill = cold * (0.3 + 0.7 * smoothstep(Math.sin(time * 1.4), 0, 0.7));
     vertex.z += Math.sin(time * 58) * 2 * chill;
     vertex.y += Math.sin(time * 47) * 1.1 * chill;
-    vertex.y += Math.abs(Math.sin(time * 1.12 * Math.PI)) * 14 * spring * (1 - sleepy);
+    vertex.y += Math.abs(Math.sin(time * 1.12 * Math.PI)) * 14 * spring * (1 - sleepy) * (1 - rest);
   }
 
   /** 목과 머리의 지금 자리를 채운다. 모델이 아직 없으면 false */
@@ -216,12 +243,27 @@ export class Simulator {
     this.positionMaterial.uniforms.mouseStrength.value = strength;
   }
 
+  /** 7초에 한 번 고개를 땅까지 숙였다가 천천히 든다. */
+  private greet(time: number): number {
+    const { smoothstep } = THREE.MathUtils;
+    const beat = time % 7;
+    return 1.15 * smoothstep(beat, 1, 2.6) * (1 - smoothstep(beat, 4.4, 6));
+  }
+
+  /** 엎드리는 날에는 다리가 몸 밑에 모인 순간까지만 달리고 멈춘다. */
+  private stride(step: number): number {
+    const action = this.horseData?.action;
+    if (!action || this.down < 0.02) return step;
+    const left = (0.55 - action.time / action.getClip().duration + 1) % 1;
+    return left > 0.99 ? 0 : Math.min(step * 3, left);
+  }
+
   update(dt: number, time: number): void {
     this.frameCount++;
 
     // Update horse animation
     if (this.horseData?.mixer) {
-      this.horseData.mixer.update(dt * this.pace);
+      this.horseData.mixer.update(this.stride(dt * this.pace));
 
       if (this.isHorseLoaded) this.updateHorsePositions(time);
     }

@@ -1,3 +1,4 @@
+import { type Feast, feastOn } from "./feasts";
 import { ANIMALS, type AnimalId, COLORS, type ColorId, zodiacOf } from "./zodiac";
 
 export const SEASONS = ["봄", "여름", "가을", "겨울"] as const;
@@ -11,6 +12,8 @@ export interface Pins {
   animal?: AnimalId;
   color?: ColorId;
   theme?: "light" | "dark";
+  /** 버튼을 숨기고 그림과 시계만 본다 */
+  view?: "poster";
 }
 
 /** 지금과 고정한 값으로 정해진 그림의 재료. 축마다 그림에서 맡는 것이 다르다. */
@@ -28,6 +31,8 @@ export interface Look {
   moon: boolean;
   /** 월, 춘하추동: 공기. SEASONS의 순서 */
   season: number;
+  /** 그날이 공휴일이면 무슨 날인지 */
+  feast?: Feast;
   /** 계절과 시간에 몸이 느끼는 추위, 더위, 졸음. 0이면 아무렇지 않다 */
   feel: Record<"cold" | "heat" | "sleepy", number>;
 }
@@ -36,6 +41,7 @@ const clamp = (n: number) => Math.min(1, Math.max(0, n));
 
 export function lookAt(pins: Pins, now: Date): Look {
   const date = pins.date ?? now;
+  const feast = feastOn(date);
   const { animal, color } = zodiacOf(date.getFullYear());
   const hour = now.getHours() + now.getMinutes() / 60;
   const night = pins.theme ? Number(pins.theme === "dark") : clamp((Math.abs(hour - 12.5) - 5) / 2);
@@ -52,8 +58,12 @@ export function lookAt(pins: Pins, now: Date): Look {
     color: pins.color ?? color.id,
     night,
     dark: night > 0.5,
-    moon: pins.theme ? pins.theme === "dark" : hour < 6 || hour >= 18,
+    // 추석에는 낮에도 보름달이, 신정에는 밤에도 첫 해가 떠 있다
+    moon:
+      feast?.id === "chuseok" ||
+      (feast?.id !== "newyear" && (pins.theme ? pins.theme === "dark" : hour < 6 || hour >= 18)),
     season,
+    feast,
     feel: {
       cold: season === 3 ? 0.5 + 0.5 * night : 0,
       heat: season === 1 ? noon : 0,
@@ -68,13 +78,14 @@ export const isSameDay = (a: Date, b: Date) => a.toDateString() === b.toDateStri
  * 지금과 같은 값은 고정하지 않는다. 그래야 내일도 지금을 그린다.
  * 날짜를 고정했다면 직접 고른 띠와 색도 남긴다. 그래야 오늘로 돌아와도 그대로다.
  */
-export function tidy({ date, animal, color, theme }: Pins, now: Date): Pins {
+export function tidy({ date, animal, color, theme, view }: Pins, now: Date): Pins {
   const pins: Pins = {};
   if (date && !isSameDay(date, now)) pins.date = date;
   const year = zodiacOf(now.getFullYear());
   if (animal && (pins.date || animal !== year.animal.id)) pins.animal = animal;
   if (color && (pins.date || color !== year.color.id)) pins.color = color;
   if (theme) pins.theme = theme;
+  if (view) pins.view = view;
   return pins;
 }
 
@@ -99,13 +110,14 @@ export function readPins(search: string, now: Date): Pins {
       animal: ANIMALS.find(({ id, ready }) => ready && id === query.get("animal"))?.id,
       color: COLORS.find(({ id }) => id === query.get("color"))?.id,
       theme: theme === "light" || theme === "dark" ? theme : undefined,
+      view: query.get("view") === "poster" ? "poster" : undefined,
     },
     now,
   );
 }
 
 /** 고정한 값만 주소에 남긴다. 다른 항목은 건드리지 않는다. */
-export function writePins(search: string, { date, animal, color, theme }: Pins): string {
+export function writePins(search: string, { date, animal, color, theme, view }: Pins): string {
   const query = new URLSearchParams(search);
   const values = {
     date:
@@ -113,6 +125,7 @@ export function writePins(search: string, { date, animal, color, theme }: Pins):
     animal,
     color,
     theme,
+    view,
   };
   for (const [key, value] of Object.entries(values)) {
     if (value) query.set(key, value);

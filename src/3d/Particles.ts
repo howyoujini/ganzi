@@ -14,6 +14,8 @@ export interface ParticlesSettings {
 
 export class Particles {
   public mesh: THREE.Points;
+  /** 어미와 같은 점을 덜 뽑아 작게 그린 망아지 */
+  public foal: THREE.Points;
   public settings: ParticlesSettings;
 
   private material: THREE.ShaderMaterial;
@@ -44,6 +46,9 @@ export class Particles {
         pointSize: { value: this.settings.pointSize },
         mousePosition: { value: new THREE.Vector3() },
         mouseStrength: { value: 0 },
+        uDye: { value: new THREE.Vector3() },
+        uTime: { value: 0 },
+        uOnWhite: { value: 0 },
       },
       vertexShader: particlesVert,
       fragmentShader: particlesFrag,
@@ -55,6 +60,15 @@ export class Particles {
 
     this.mesh = new THREE.Points(geometry, this.material);
     this.mesh.frustumCulled = false;
+
+    const less = new THREE.BufferGeometry();
+    less.setAttribute("position", geometry.getAttribute("position"));
+    less.setDrawRange(0, Math.floor(simulator.textureSize ** 2 / 2));
+    const small = this.material.clone();
+    small.uniforms = { ...this.material.uniforms, pointSize: { value: 1.05 } };
+    this.foal = new THREE.Points(less, small);
+    this.foal.frustumCulled = false;
+    this.foal.visible = false;
   }
 
   private createGeometry(size: number): THREE.BufferGeometry {
@@ -86,12 +100,37 @@ export class Particles {
     this.material.uniforms.pointSize.value = this.settings.pointSize;
   }
 
+  /** 태극, 등불, 무궁화 빛으로 물든 정도 */
+  dye(taegeuk: number, lantern: number, flower: number, time: number, onWhite: boolean): void {
+    this.material.uniforms.uDye.value.set(taegeuk, lantern, flower);
+    this.material.uniforms.uTime.value = time;
+    this.material.uniforms.uOnWhite.value = Number(onWhite);
+  }
+
   setMousePosition(x: number, y: number, z: number, strength: number): void {
     this.material.uniforms.mousePosition.value.set(x, y, z);
     this.material.uniforms.mouseStrength.value = strength;
   }
 
+  /** 망아지는 어미보다 앞서 통통 뛰어간다. room은 가운데에서 화면 끝까지의 거리로, 좁으면 어미 배 밑에서 뛴다. */
+  lead(amount: number, time: number, room: number): void {
+    const { foal } = this;
+    foal.visible = amount > 0.01;
+    const narrow = room < 104;
+    const size = (narrow ? 0.32 : 0.5) * amount;
+    foal.scale.set(size, size * 1.04, size * 0.9);
+    const bounce = Math.abs(Math.sin(time * 5)) * 3.5 * amount;
+    const ahead = narrow ? 2 : Math.min(86, room - 34);
+    foal.position.set(
+      narrow ? 34 : 24,
+      -55 * (1 - size * 1.04) + bounce,
+      Math.sin(time * 0.9) * 4 - ahead,
+    );
+  }
+
   dispose(): void {
+    this.foal.geometry.dispose();
+    (this.foal.material as THREE.Material).dispose();
     this.mesh.geometry.dispose();
     this.material.dispose();
   }

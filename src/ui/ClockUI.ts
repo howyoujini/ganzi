@@ -64,7 +64,7 @@ export class ClockUI {
   }
 
   /** 위쪽 날짜는 그림이 가리키는 날이다. 시각과 타임라인은 언제나 지금이다. */
-  private updateDate(date: Date): void {
+  private updateDate(date: Date, feast = ""): void {
     if (!this.clockElement || !this.timeElement) return;
 
     // 날짜가 바뀌었을 때만 업데이트
@@ -92,7 +92,7 @@ export class ClockUI {
     // 날짜 엘리먼트들을 timeElement 앞에 삽입
     const dateHTML = `
       <div style="font-size: clamp(14px, 3vw, 24px); letter-spacing: clamp(3px, 0.8vw, 6px); margin-bottom: clamp(2px, 0.5vw, 4px);">${year}</div>
-      <div style="font-size: clamp(20px, 5vw, 36px); letter-spacing: clamp(2px, 0.5vw, 4px); margin-bottom: clamp(6px, 1.5vw, 12px);">${month} ${dayStr}</div>
+      <div style="font-size: clamp(20px, 5vw, 36px); letter-spacing: clamp(2px, 0.5vw, 4px); margin-bottom: clamp(6px, 1.5vw, 12px);">${month} ${dayStr}${feast && `<span style="margin-left: 0.7em; font-family: 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif; font-size: max(13px, 0.44em); font-weight: 400; letter-spacing: 0.02em; vertical-align: 0.28em;">${feast}</span>`}</div>
     `;
 
     // 기존 날짜 엘리먼트 제거 후 새로 추가
@@ -122,8 +122,9 @@ export class ClockUI {
     this.timeElement.innerHTML = `${hours}:${minutes}:${secondsStr} <span style="font-size: clamp(16px, 4vw, 28px); font-weight: 400;">${ampm}</span>`;
   }
 
-  update(date: Date): void {
-    this.updateDate(date);
+  /** feast는 그날이 공휴일일 때의 이름 */
+  update(date: Date, feast?: string): void {
+    this.updateDate(date, feast);
     this.updateTime();
     this.updateProgressBar();
   }

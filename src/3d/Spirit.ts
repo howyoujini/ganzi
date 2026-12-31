@@ -3,9 +3,11 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { easeSigns, signOf, signsOf } from "../feasts";
 import type { Look } from "../look";
 import { type ColorId, colorOf } from "../zodiac";
 import { Air } from "./Air";
+import { Orb } from "./Orb";
 import { Particles } from "./Particles";
 import { Simulator } from "./Simulator";
 import { Wear } from "./Wear";
@@ -32,6 +34,10 @@ export class Spirit {
   private particles: Particles;
   private air = new Air();
   private wear = new Wear();
+  private orb = new Orb();
+  /** 공휴일의 그림이 나타난 정도 */
+  private signs = signsOf();
+  private grey = new THREE.Color();
   private stillness = window.matchMedia("(prefers-reduced-motion: reduce)");
 
   private clock: THREE.Clock;
@@ -101,8 +107,8 @@ export class Spirit {
     // Setup simulator and particles (optimized particle count)
     this.simulator = new Simulator(this.renderer, 550 * 550);
     this.particles = new Particles(this.simulator);
-    this.scene.add(this.particles.mesh);
-    this.air.scene.add(this.wear.mesh);
+    this.scene.add(this.particles.mesh, this.particles.foal, this.orb.glowing);
+    this.air.scene.add(this.wear.mesh, this.orb.printed);
 
     // Setup post-processing
     this.composer = new EffectComposer(this.renderer);
@@ -280,39 +286,62 @@ export class Spirit {
       return last + (v - last) * ease;
     });
 
+    easeSigns(this.signs, look.feast, 1 - Math.exp(-dt * 2));
+    simulator.signs = this.signs;
+    this.dye();
+
     // Update simulation
     simulator.update(dt, time);
 
     // Update particles
     this.particles.update();
+    const onWhite = this.paper === 0xffffff;
+    const room = Math.tan(Math.PI / 6) * this.camera.position.length() * this.camera.aspect;
+    const { taegeuk, lantern, flower } = this.signs;
+    this.particles.dye(taegeuk, lantern, flower, time, !look.dark);
+    this.particles.lead(this.signs.young, time, room);
+    const sign = signOf(look.feast);
+    const orb = sign === "sun" || sign === "moon" || sign === "beam" ? sign : undefined;
+    this.orb.update(orb, this.camera, dt, onWhite);
 
     // Render with post-processing
     this.composer.render();
-    const onWhite = this.paper === 0xffffff;
     const flow = this.stillness.matches ? 0 : dt * simulator.pace;
     this.wear.update(
       simulator,
       flow,
       simulator.season,
       simulator.feel,
+      this.signs,
       colorOf(look.color).scarf,
       COATS[look.color][1],
       COATS[look.color][2],
       onWhite,
       this.renderer.domElement.height,
     );
-    this.air.render(this.renderer, this.camera, dt, flow, look.season, onWhite);
+    this.air.render(this.renderer, this.camera, dt, flow, look.season, onWhite, this.signs.grey);
   };
 
   setLook(look: Look): void {
     this.look = look;
-    const [shade, middle, bright, hover] = COATS[look.color];
-    const { settings } = this.particles;
-    settings.color1.set(shade);
-    settings.color2.set(middle);
-    settings.color3.set(bright);
-    settings.hoverColor.set(hover);
+    this.dye();
     this.renderer.setClearColor(this.paper, 1);
+  }
+
+  /** 고른 색으로 물들인다. 현충일에는 색이 빠진다. */
+  private dye(): void {
+    const [shade, middle, bright, hover] = COATS[this.look.color];
+    const { color1, color2, color3, hoverColor } = this.particles.settings;
+    // 흰 종이에서는 번짐 효과로 옅어지므로 더 짙은 회색을 쓴다
+    const ink = this.look.dark ? 1 : 0.42;
+    for (const [color, hex, grey] of [
+      [color1, shade, 0.3],
+      [color2, middle, 0.48],
+      [color3, bright, 0.66],
+    ] as const) {
+      color.set(hex).lerp(this.grey.setScalar(grey * ink), 0.88 * this.signs.grey);
+    }
+    hoverColor.set(hover);
   }
 
   /** 지금 배경색 */
@@ -328,6 +357,7 @@ export class Spirit {
   /** 말을 멈추고, 그 순간의 실루엣을 흑백 그림으로 돌려준다. */
   freeze(): HTMLCanvasElement {
     cancelAnimationFrame(this.frameId);
+    this.orb.hide();
     // 계절은 빼고 말만 다시 그린다. preserveDrawingBuffer가 꺼져 있어서 그린 직후 같은 태스크 안에서 읽어야 한다.
     this.composer.render();
 
@@ -366,6 +396,7 @@ export class Spirit {
       this.particles.dispose();
       this.air.dispose();
       this.wear.dispose();
+      this.orb.dispose();
       this.renderer.dispose();
       this.renderer.forceContextLoss();
     });
