@@ -13,12 +13,11 @@ uniform vec4 uSeason;     // 봄, 여름, 가을, 겨울이 섞인 정도
 
 uniform vec3 uSky, uHorizon, uBleed, uFar, uMid, uFront;
 uniform vec3 uWoolDeep, uWool, uWoolLight, uWoolShine, uFace, uEye, uOrb, uOrbLight;
-uniform vec3 uCoat;       // 전환이 시작될 때 말의 털색
 
 uniform vec4 uOrbAt;      // xy 위치, z 반지름, w 별빛이 된 정도
 uniform float uGlowX;     // 커서를 따라오는 빛의 가로 위치
 uniform float uGround;    // 앞 언덕의 기준 높이(위에서부터)
-uniform float uDrop;      // 자정 전환에서 언덕이 아직 덜 올라온 정도
+uniform float uDrop;      // 띠가 바뀔 때 언덕이 화면 아래로 내려가 있는 정도
 uniform vec4 uFlock[16];  // 발밑 xy, 기울기, 크기
 uniform vec4 uPose[16];   // 걸음, 눈 뜬 정도, 시선 xy
 uniform vec4 uMood[16];   // 저마다 다른 박자, 조는 정도, 엎드린 정도, 고개 숙인 정도
@@ -32,10 +31,10 @@ uniform float uInk;       // 다리와 얼굴이 나타난 정도
 uniform float uDigitScale;
 uniform float uDigitMix;
 uniform float uDigitAmount;
-uniform float uHorse;     // 1이면 말, 0이면 양
-uniform float uScatter;   // 말의 점들이 흩날리는 정도
+uniform float uGone;      // 털의 알갱이가 사라진 정도
+uniform float uScatter;   // 털의 알갱이가 흩날리는 정도
 
-uniform sampler2D uDigitsFrom, uDigitsTo, uComb, uHorseMap;
+uniform sampler2D uDigitsFrom, uDigitsTo, uComb;
 
 // 양털 뭉치: 중심 xy, 반지름. 발밑이 원점이고 위가 +
 const vec3 PUFFS[8] = vec3[8](
@@ -415,9 +414,8 @@ void main() {
     vec3 wool = mix(fleece, ember, smoothstep(0.05, 0.9, warm) * 0.5 * fleck);
     float alpha = step(fleck, density);
 
-    // 자정: 말의 점들이 흩날렸다가 양털로 모인다
-    float asHorse = step(fleck2, uHorse);
-    color = mix(color, wool, alpha * (1.0 - asHorse));
+    // 띠가 바뀔 때는 알갱이가 하나씩 나타나고 사라진다
+    color = mix(color, wool, alpha * (1.0 - step(fleck2, uGone)));
 
     // 겨울 목도리: 목을 감고, 한 자락은 뒤로 나부낀다
     if (uSeason.w * uPlain > 0.01) {
@@ -486,14 +484,6 @@ void main() {
 
   air(color, px, 1.0, grain, rise);
   air(color, px, 1.5, grain, rise);
-
-  if (uHorse > 0.0) {
-    vec2 drift = vec2(lumps(px / uUnit * 0.02), lumps(px.yx / uUnit * 0.02 + 3.0));
-    vec2 from = px + (spray * 70.0 + drift * 50.0) * uScatter * uUnit;
-    float horse = texture(uHorseMap, from / uRes).r;
-    float dust = step(grain, horse * 1.5) * step(grain2, uHorse);
-    color = mix(color, mix(uCoat, uWool, uScatter), dust);
-  }
 
   outColor = vec4(color + (grain2 - 0.5) * 0.045, 1.0);
 }

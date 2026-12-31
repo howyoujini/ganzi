@@ -8,19 +8,21 @@
 
     <!-- Open Graph -->
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="The Red Horse" />
-    <meta property="og:description" content="2026 붉은 말의 해, 30만 개의 불꽃이 당신의 새해를 달린다" />
-    <meta property="og:image" content="https://howyoujini-ganzi.vercel.app/og-image.png" />
+    <meta property="og:title" content="Ganzi" />
+    <meta property="og:description" content="오늘의 띠와 색, 계절과 시각이 움직이는 포스터가 됩니다" />
+    <meta property="og:image" content="https://howyoujini-ganzi.vercel.app/api/og" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
     <meta property="og:url" content="https://howyoujini-ganzi.vercel.app" />
 
     <!-- Twitter Card -->
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="The Red Horse" />
-    <meta name="twitter:description" content="2026 붉은 말의 해, 30만 개의 불꽃이 당신의 새해를 달린다" />
-    <meta name="twitter:image" content="https://howyoujini-ganzi.vercel.app/og-image.png" />
+    <meta name="twitter:title" content="Ganzi" />
+    <meta name="twitter:description" content="오늘의 띠와 색, 계절과 시각이 움직이는 포스터가 됩니다" />
+    <meta name="twitter:image" content="https://howyoujini-ganzi.vercel.app/api/og" />
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300;400&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300;400&family=Diphylleia&family=Dongle:wght@700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
     <style>
       * {
         margin: 0;
@@ -36,6 +38,9 @@
       #container {
         width: 100%;
         height: 100%;
+        /* 화면보다 긴 시간줄이 휴대폰에서 페이지를 넓히지 않게 자른다 */
+        position: relative;
+        overflow: hidden;
       }
       canvas {
         display: block;

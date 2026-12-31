@@ -91,8 +91,8 @@ export class ClockUI {
 
     // 날짜 엘리먼트들을 timeElement 앞에 삽입
     const dateHTML = `
-      <div style="font-size: clamp(14px, 3vw, 24px); letter-spacing: clamp(3px, 0.8vw, 6px); margin-bottom: clamp(2px, 0.5vw, 4px);">${year}</div>
-      <div style="font-size: clamp(20px, 5vw, 36px); letter-spacing: clamp(2px, 0.5vw, 4px); margin-bottom: clamp(6px, 1.5vw, 12px);">${month} ${dayStr}${feast && `<span style="margin-left: 0.7em; font-family: 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif; font-size: max(13px, 0.44em); font-weight: 400; letter-spacing: 0.02em; vertical-align: 0.28em;">${feast}</span>`}</div>
+      <div class="day" style="font-size: clamp(14px, 3vw, 24px); letter-spacing: clamp(3px, 0.8vw, 6px); margin-bottom: clamp(2px, 0.5vw, 4px);">${year}</div>
+      <div style="font-size: clamp(20px, 5vw, 36px); letter-spacing: clamp(2px, 0.5vw, 4px); margin-bottom: clamp(6px, 1.5vw, 12px);"><span class="day">${month} ${dayStr}</span>${feast && `<span style="margin-left: 0.7em; font-family: 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif; font-size: max(13px, 0.44em); font-weight: 400; letter-spacing: 0.02em; vertical-align: 0.28em;">${feast}</span>`}</div>
     `;
 
     // 기존 날짜 엘리먼트 제거 후 새로 추가
@@ -131,6 +131,7 @@ export class ClockUI {
 
   private setupModeToggle(onDarkToggle: () => void): void {
     this.modeToggleButton = document.createElement("button");
+    this.modeToggleButton.className = "tool";
     this.modeToggleButton.textContent = "Dark";
     this.modeToggleButton.style.cssText = `
       position: absolute;
@@ -157,6 +158,7 @@ export class ClockUI {
 
   private setupPreview(onPreview: () => void): void {
     this.previewButton = document.createElement("button");
+    this.previewButton.className = "tool";
     this.previewButton.textContent = "미리 2027 보기";
     this.previewButton.style.cssText = `
       position: absolute;
@@ -183,6 +185,7 @@ export class ClockUI {
 
   private setupProgressBar(): void {
     this.progressBarContainer = document.createElement("div");
+    this.progressBarContainer.className = "tool";
     this.progressBarContainer.style.cssText = `
       position: absolute;
       bottom: clamp(20px, 2vh, 80px);
@@ -420,22 +423,27 @@ export class ClockUI {
     this.updateProgressBarColors(text, dark ? "#666" : "#ccc", dark ? "#777" : "#999");
   }
 
+  private get pieces(): HTMLElement[] {
+    const { clockElement, modeToggleButton, previewButton, progressBarContainer } = this;
+    return [clockElement, modeToggleButton, previewButton, progressBarContainer].filter(
+      (element) => element !== null,
+    );
+  }
+
+  /** 말이 뭉친 뒤에 나타난다. */
+  fadeIn(delay: number): void {
+    for (const element of this.pieces) {
+      element.animate({ opacity: [0, 1] }, { duration: 900, delay, fill: "backwards" });
+    }
+  }
+
   /** 다른 띠로 넘어갈 때 시계 틀을 거둔다. */
   fadeOut(): void {
     window.removeEventListener("resize", this.updateTimeMarkersVisibility);
     this.styleSheet?.remove();
-    for (const element of [
-      this.clockElement,
-      this.modeToggleButton,
-      this.previewButton,
-      this.progressBarContainer,
-    ]) {
-      if (!element) continue;
+    for (const element of this.pieces) {
       element.style.pointerEvents = "none";
-      const fade = element.animate([{ opacity: 1 }, { opacity: 0 }], {
-        duration: 1200,
-        fill: "forwards",
-      });
+      const fade = element.animate({ opacity: [1, 0] }, { duration: 700, fill: "forwards" });
       fade.onfinish = () => element.remove();
     }
   }

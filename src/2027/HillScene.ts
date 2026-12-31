@@ -1,3 +1,4 @@
+import { BLOW, FADE, MEET, smooth } from "../change";
 import { easeSigns, isStill, signsOf } from "../feasts";
 import type { Look } from "../look";
 import { now } from "../utils/now";
@@ -6,7 +7,7 @@ import { Comb } from "./Comb";
 import grainFrag from "./grain.frag";
 import { drawTime } from "./numerals";
 import { Painter } from "./Painter";
-import { hex, mixPalettes, type Palette, paletteAt, type RGB, skyFrom } from "./palette";
+import { FADED, faded, hex, mixPalettes, type Palette, paletteAt, type RGB } from "./palette";
 
 type Point = [x: number, y: number];
 
@@ -18,74 +19,45 @@ interface Sheep {
   stride: number;
 }
 
-/** 말에서 양으로: 말의 실루엣과 그때의 털색, 배경색에서 시작한다. */
-export interface Handoff {
-  horse: HTMLCanvasElement;
-  coat: RGB;
-  paper: RGB;
-}
-
-// 자정 전환 시간표(초). 숨 멈춤 → 점이 솜먼지로 흩날림 → 큰 양으로 뭉침 → 그 양이 첫 번째로 울타리를 넘음
-const SCATTER_AT = 0.7;
-const SHEEP_AT = 2.4;
-const LEAVE_AT = 4.3;
-const FENCE_AT = 6;
-const CLOCK_AT = 6.5;
-/** 새 시계 UI가 등장할 시점(ms) */
-export const UI_AT_MS = CLOCK_AT * 1000;
+// 말에서 넘어온 뒤의 시간표(초). 먼지가 큰 양으로 뭉침 → 그 양이 첫 번째로 울타리를 넘음 → 시계가 나타남
+const LEAVE_AT = MEET + 2.3;
+const FENCE_AT = MEET + 4.1;
+export const CLOCK_AT = MEET + 4.4;
 
 const HOP = 0.8;
 const MAX_FLOCK = 16;
 /** 계절마다 해가 뜨는 높이 */
 const SUN_HEIGHT = [0.41, 0.46, 0.4, 0.31];
 
-const smooth = (from: number, to: number, value: number) => {
-  const t = Math.min(1, Math.max(0, (value - from) / (to - from)));
-  return t * t * (3 - 2 * t);
-};
 /** 7초에 한 번 고개를 땅까지 숙였다가 천천히 든다 */
 const greet = (beat: number) => smooth(1, 2.6, beat) * (1 - smooth(4.4, 6, beat));
-/** 현충일에는 양털도 언덕도 색이 빠진다 */
-const faded = (palette: Palette) =>
-  Object.fromEntries(
-    Object.entries(palette).map(([key, [r, g, b]]) => {
-      const grey = r * 0.3 + g * 0.6 + b * 0.1;
-      return [key, [grey, grey, grey]];
-    }),
-  ) as Palette;
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
-let waiting: Painter | null = null;
+let waiting: Promise<Painter> | null = null;
 
 /** 셰이더 번역은 오래 걸린다. 앞 장면이 움직이는 동안 시켜 두면 바뀌는 순간 멈추지 않는다. */
-export function warmUp(): void {
-  try {
-    waiting ??= new Painter(grainFrag);
-  } catch {
-    return; // WebGL2가 없으면 장면을 열 때 알린다
-  }
-  const painter = waiting;
-  const practice = () => {
-    if (waiting !== painter) return;
-    if (!painter.translated) {
-      setTimeout(practice, 50);
-      return;
-    }
+export function warmUp(): Promise<Painter> {
+  waiting ??= (async () => {
+    const painter = new Painter(grainFrag);
+    while (!painter.translated) await new Promise(requestAnimationFrame);
     painter.rehearse();
-  };
-  practice();
+    return painter;
+  })();
+  return waiting;
 }
 
 export class HillScene {
-  readonly painter = waiting ?? new Painter(grainFrag);
   private digits = document.createElement("canvas");
   private comb = new Comb();
+  private combed = false;
 
   private width = 1;
   private height = 1;
   private unit = 1;
 
   private time = "";
+  /** 시각 대신 해를 위에 쓰고, 언덕을 낮춰 가운데에 목표를 적을 자리를 낸다 */
+  private poster = false;
   private color: ColorId;
   private digitScale = 1;
   private digitMix = 1;
@@ -108,7 +80,9 @@ export class HillScene {
   private dyeing = 1;
   private frameId = 0;
 
-  private handoff: (Handoff & { start: number; age: number }) | null = null;
+  /** 말에서 넘어오기 시작한 때와 말로 넘어가기 시작한 때(초) */
+  private came = Number.NEGATIVE_INFINITY;
+  private left = Number.POSITIVE_INFINITY;
   private firstSheep = Number.NEGATIVE_INFINITY;
   private hops = new Map<number, number>();
   private flock = new Map<number, Sheep>();
@@ -125,16 +99,16 @@ export class HillScene {
 
   constructor(
     container: HTMLElement,
+    readonly painter: Painter,
     private look: Look,
-    handoff?: Handoff,
+    arriving = false,
   ) {
     waiting = null;
-    this.painter.start();
     this.color = look.color;
     this.night = look.night;
     this.moon = Number(look.moon);
     this.season = SUN_HEIGHT.map((_, i) => Number(i === look.season));
-    this.feel = this.feelGoal(Boolean(handoff));
+    this.feel = this.feelGoal(arriving);
     this.signs = signsOf(look.feast);
     this.scarf = hex(colorOf(look.color).scarf);
     const { canvas } = this.painter;
@@ -143,12 +117,12 @@ export class HillScene {
       "position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none;";
     container.prepend(canvas);
 
-    if (handoff && !this.reducedMotion.matches) {
-      const start = now().getTime();
-      this.handoff = { ...handoff, start, age: 0 };
-      this.firstSheep = Math.round(start / 1000 + FENCE_AT);
-      this.painter.setImage("uHorseMap", handoff.horse);
-      canvas.animate([{ opacity: 0 }, { opacity: 1 }], SCATTER_AT * 1000);
+    if (arriving) {
+      if (!this.reducedMotion.matches) {
+        this.came = now().getTime() / 1000;
+        this.firstSheep = Math.round(this.came + FENCE_AT);
+      }
+      this.fade([0, 1], MEET);
     }
     this.resize();
     window.addEventListener("resize", this.resize);
@@ -156,7 +130,21 @@ export class HillScene {
     this.frameId = requestAnimationFrame(this.frame);
   }
 
-  private feelGoal(arriving = Boolean(this.handoff)): number[] {
+  /** 말의 화면 위에 겹쳐 있다가 나타나거나 사라진다 */
+  private fade(opacity: number[], at: number): void {
+    const delay = this.reducedMotion.matches ? 0 : at * 1000;
+    this.painter.canvas.animate({ opacity }, { duration: FADE * 1000, delay, fill: "both" });
+  }
+
+  /** 털도 숫자도 먼지로 흩어지고 언덕이 가라앉아 하늘빛만 남는다 */
+  leave(look: Look): void {
+    this.setLook(look, this.poster);
+    this.left = now().getTime() / 1000;
+    this.painter.canvas.style.pointerEvents = "none";
+    this.fade([1, 0], MEET - 0.3);
+  }
+
+  private feelGoal(arriving = now().getTime() / 1000 < this.came + CLOCK_AT + 1.3): number[] {
     const { cold, heat, sleepy } = this.look.feel;
     // 말에서 막 태어난 양은 눈을 뜨고 있다
     return [cold, heat, arriving ? 0 : sleepy];
@@ -177,8 +165,9 @@ export class HillScene {
     this.walked = seconds - this.lag;
   }
 
-  setLook(look: Look): void {
+  setLook(look: Look, poster = false): void {
     this.look = look;
+    this.poster = poster;
     if (look.color === this.color) return;
     this.color = look.color;
     this.oldPalette = this.lastPalette;
@@ -262,13 +251,16 @@ export class HillScene {
       this.feel = this.feelGoal();
       this.signs = signsOf(look.feast);
       this.scarf = hex(colorOf(look.color).scarf);
-      this.handoff = null;
+      this.came = Number.NEGATIVE_INFINITY;
     } else {
       this.clock += dt;
       this.painter.adapt(real);
       const ease = 1 - Math.exp(-dt * 4);
-      this.night += (look.night - this.night) * ease;
-      this.moon += (Number(look.moon) - this.moon) * ease;
+      // 다 왔으면 멈춰서 색을 다시 섞지 않는다
+      const near = (value: number, goal: number) =>
+        Math.abs(goal - value) < 0.001 ? goal : value + (goal - value) * ease;
+      this.night = near(this.night, look.night);
+      this.moon = near(this.moon, Number(look.moon));
       const toward = (values: number[], goal: number[]) =>
         values.map((v, i) => v + (goal[i] - v) * ease);
       this.season = toward(this.season, season);
@@ -285,11 +277,8 @@ export class HillScene {
       this.comb.relax(dt);
     }
 
-    if (this.handoff) {
-      // 전환은 실제 시각을 따라가야 UI 등장 시점과 어긋나지 않는다
-      this.handoff.age = seconds - this.handoff.start / 1000;
-      if (this.handoff.age > CLOCK_AT + 1.3) this.handoff = null;
-    }
+    // 아직 투명하면 그리지 않는다
+    if (seconds < this.came + MEET - 0.1) return;
     this.walk(seconds, dt);
     this.setTime(date);
     this.dyeing = still ? 1 : Math.min(1, this.dyeing + dt / 0.8);
@@ -298,13 +287,15 @@ export class HillScene {
   };
 
   private setTime(date: Date): void {
-    const time = date.toTimeString().slice(0, 5);
+    const time = this.poster
+      ? String(this.look.date.getFullYear())
+      : date.toTimeString().slice(0, 5);
     if (time === this.time) return;
     const ctx = this.digits.getContext("2d");
     if (!ctx) return;
     this.digitMix = this.time ? 0 : 1;
     this.time = time;
-    this.digitScale = drawTime(ctx, time, this.width, this.height);
+    this.digitScale = drawTime(ctx, time, this.width, this.height, this.poster);
     this.painter.swap("uDigitsFrom", "uDigitsTo");
     this.painter.setImage("uDigitsTo", this.digits);
   }
@@ -312,6 +303,7 @@ export class HillScene {
   // --- 그리기 ---------------------------------------------------------------
 
   private get groundBase(): number {
+    if (this.poster) return this.height * 0.85;
     return Math.min(this.height * 0.77, this.height - 80 - 34 * this.unit);
   }
 
@@ -324,19 +316,22 @@ export class HillScene {
   }
 
   private draw(date: Date, seconds: number): void {
-    const { width, height, unit, handoff, comb, painter } = this;
+    const { width, height, unit, comb, painter } = this;
     const target = paletteAt(this.color, this.night, this.moon);
+    if (this.dyeing === 1) this.oldPalette = null;
     const dyed = this.oldPalette ? mixPalettes(this.oldPalette, target, this.dyeing) : target;
     this.lastPalette = dyed;
     const { taegeuk, lantern, flower, beam, grey } = this.signs;
-    const color = grey > 0.001 ? mixPalettes(dyed, faded(dyed), grey * 0.88) : dyed;
-    const age = handoff?.age ?? Number.POSITIVE_INFINITY;
-    const drop = 1 - smooth(LEAVE_AT - 0.6, FENCE_AT - 0.3, age);
-    // 흩날렸다가 큰 양으로 뭉친다
-    const scatter = smooth(SCATTER_AT, SHEEP_AT, age) * (1 - smooth(SHEEP_AT, SHEEP_AT + 1.5, age));
+    const color = grey > 0.001 ? mixPalettes(dyed, faded(dyed), grey * FADED) : dyed;
+    const age = seconds - this.came;
+    const out = this.reducedMotion.matches ? 0 : Math.max(0, seconds - this.left);
+    const drop = Math.max(1 - smooth(LEAVE_AT - 0.6, FENCE_AT - 0.3, age), smooth(0, BLOW, out));
     this.herd(seconds, age);
 
-    painter.setFloats("uComb", comb.columns, comb.rows, comb.data);
+    if (comb.touched || this.combed) {
+      painter.setFloats("uComb", comb.columns, comb.rows, comb.data);
+      this.combed = comb.touched; // 다 식은 뒤에도 한 번은 빈 격자를 보낸다
+    }
     painter.draw({
       uRes: [width, height],
       uTime: this.clock,
@@ -346,17 +341,9 @@ export class HillScene {
       uFeel: this.feel,
       uScarf: this.scarf,
       uDye: [taegeuk, lantern, flower],
-      uBeam: beam,
+      uBeam: beam * (1 - drop),
       uPlain: 1 - Math.max(...Object.values(this.signs)),
-      uSky: handoff
-        ? skyFrom(
-            handoff.paper,
-            this.color,
-            color.sky,
-            this.night,
-            smooth(SCATTER_AT, SHEEP_AT + 1, age),
-          )
-        : color.sky,
+      uSky: color.sky,
       uHorizon: color.horizon,
       uBleed: color.bleed,
       uFar: color.far,
@@ -375,23 +362,28 @@ export class HillScene {
       uGround: this.groundBase,
       uDrop: drop,
       ...this.flockUniforms(),
-      uInk: smooth(SHEEP_AT + 0.5, SHEEP_AT + 1.4, age),
+      uInk: smooth(MEET + 0.7, MEET + 1.6, age) * (1 - smooth(0, 0.5, out)),
       uDigitScale: this.digitScale,
       uDigitMix: smooth(0, 1, this.digitMix),
-      uDigitAmount: smooth(CLOCK_AT - 0.3, CLOCK_AT + 1.2, age),
-      uHorse: 1 - smooth(SHEEP_AT, SHEEP_AT + 1.1, age),
-      uScatter: scatter,
-      uCoat: handoff?.coat ?? color.wool,
+      uDigitAmount: smooth(CLOCK_AT - 0.3, CLOCK_AT + 1.2, age) * (1 - smooth(0, MEET, out)),
+      uGone: Math.max(1 - smooth(MEET - 0.5, MEET + 0.3, age), smooth(0.4, MEET + FADE, out)),
+      uScatter: Math.max(1 - smooth(MEET - 0.4, MEET + 1.3, age), smooth(0, MEET, out)),
     });
   }
 
   /** 해는 6시에 떠서 18시에 지고, 달은 18시에 떠서 6시에 진다. */
   private orbAt(date: Date, drop: number): number[] {
+    if (this.poster) {
+      // 목표 뒤로 지나가지 않게 언제나 언덕 너머에 낮게 걸려 있다
+      const size = this.unit * Math.min(1, this.height / 800);
+      const y = this.height * (1 - drop) - this.groundBase + 62 * size;
+      return [this.width / 2, y, 120 * size, 0];
+    }
     const hour = date.getHours() + date.getMinutes() / 60;
     const progress = ((hour + 6) % 12) / 12;
-    const sun = SUN_HEIGHT.reduce((sum, height, i) => sum + height * this.season[i], 0);
+    const noon = SUN_HEIGHT.reduce((sum, height, i) => sum + height * this.season[i], 0);
     const y =
-      this.height * (0.74 - Math.sin(progress * Math.PI) * lerp(sun, 0.41, this.moon) + drop);
+      this.height * (0.74 - Math.sin(progress * Math.PI) * lerp(noon, 0.41, this.moon) + drop);
     const { sun: first, moon: full, star } = this.signs;
     const special = first + full;
     // 첫 해는 언덕에 반쯤 걸리고, 보름달은 양 떼 뒤에 가득 찬다
@@ -419,7 +411,9 @@ export class HillScene {
     const lamb = this.signs.young;
     const lying = Math.min(1, this.signs.bow + this.signs.rest);
     const calm = 1 - Math.min(1, lying + this.signs.grey);
-    for (let i = Math.max(current - reach, this.firstSheep) * 2; i <= (current + reach) * 2; i++) {
+    // 말에서 태어난 양은 좁은 화면에서도 울타리에 오기 전부터 가운데에 있다
+    const last = Math.max(current + reach, age < FENCE_AT ? this.firstSheep : current);
+    for (let i = Math.max(current - reach, this.firstSheep) * 2; i <= last * 2; i++) {
       // 반 박자 뒤에는 새끼 양이 따라온다. 네 마리에 한 마리꼴이다
       const n = i / 2;
       const small = i % 2 !== 0;
@@ -444,7 +438,7 @@ export class HillScene {
         scale: unit * size,
         stride,
       };
-      if (n === this.firstSheep && this.handoff) {
+      if (n === this.firstSheep) {
         // 말에서 태어난 큰 양이 작아지며 무리의 첫 번째 양이 된다
         const t = smooth(LEAVE_AT, FENCE_AT, age);
         const big = Math.min((width * 0.72) / 70, (height * 0.46) / 52);
@@ -461,13 +455,18 @@ export class HillScene {
     for (const [n, start] of this.hops) if (seconds - start > 0.6) this.hops.delete(n);
   }
 
+  private uniforms = {
+    uFlock: new Float32Array(MAX_FLOCK * 4),
+    uPose: new Float32Array(MAX_FLOCK * 4),
+    uMood: new Float32Array(MAX_FLOCK * 4),
+  };
+
   private flockUniforms(): Record<"uFlock" | "uPose" | "uMood", Float32Array> {
-    const uFlock = new Float32Array(MAX_FLOCK * 4).fill(1);
-    const uPose = new Float32Array(MAX_FLOCK * 4);
-    const uMood = new Float32Array(MAX_FLOCK * 4);
+    const { uFlock, uPose, uMood } = this.uniforms;
     const [cold, heat, sleepy] = this.feel;
     const { bow, rest, grey } = this.signs;
     const lying = Math.min(1, bow + rest);
+    uFlock.fill(1);
     for (let i = 0; i < MAX_FLOCK; i++) uFlock[i * 4] = -1e5;
     let i = 0;
     for (const [n, { x, y, tilt, scale, stride }] of this.flock) {
@@ -498,6 +497,6 @@ export class HillScene {
       uMood.set([phase, doze, lying, nod], i);
       i += 4;
     }
-    return { uFlock, uPose, uMood };
+    return this.uniforms;
   }
 }

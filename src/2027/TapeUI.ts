@@ -22,16 +22,16 @@ export class TapeUI {
     this.root.innerHTML = `
       <div class="y27-time"></div>
       <div class="y27-label"><b></b><span></span><small>양 100%</small></div>
-      <button class="y27-button" type="button" aria-label="밤으로 바꾸기" aria-pressed="false">
+      <button class="y27-button tool" type="button" aria-label="밤으로 바꾸기" aria-pressed="false">
         <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true">
           <circle cx="7" cy="7" r="2.6"/><circle cx="15" cy="7" r="2.6"/>
           <circle cx="7" cy="15" r="2.6"/><circle cx="15" cy="15" r="2.6"/>
           <path d="M7 7L15 15M15 7L7 15"/>
         </svg>
       </button>
-      <div class="y27-tape" aria-hidden="true"></div>
-      <div class="y27-pin"></div>
-      <div class="y27-count" aria-hidden="true"></div>`;
+      <div class="y27-tape tool" aria-hidden="true"></div>
+      <div class="y27-pin tool"></div>
+      <div class="y27-count tool" aria-hidden="true"></div>`;
     const find = (name: string) => this.root.querySelector(`.y27-${name}`) as HTMLElement;
     this.label = find("label");
     this.button = find("button");
@@ -57,8 +57,10 @@ export class TapeUI {
     this.root.style.setProperty("--thread", color);
   }
 
-  destroy(): void {
-    this.root.remove();
+  fadeOut(): void {
+    this.root.inert = true;
+    const fade = this.root.animate({ opacity: [1, 0] }, { duration: 500, fill: "forwards" });
+    fade.onfinish = () => this.root.remove();
   }
 
   setNight(night: boolean): void {

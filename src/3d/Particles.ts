@@ -32,8 +32,10 @@ export class Particles {
       pointSize: 1.6,
     };
 
-    // Create geometry with UV coordinates for texture lookup
-    const geometry = this.createGeometry(simulator.textureSize);
+    // 점마다 읽을 자리는 셰이더가 번호로 알아낸다. 버퍼를 따로 두지 않는다
+    const count = simulator.textureSize ** 2;
+    const geometry = new THREE.BufferGeometry();
+    geometry.setDrawRange(0, count);
 
     // Create material
     this.material = new THREE.ShaderMaterial({
@@ -49,6 +51,7 @@ export class Particles {
         uDye: { value: new THREE.Vector3() },
         uTime: { value: 0 },
         uOnWhite: { value: 0 },
+        uAway: { value: 0 },
       },
       vertexShader: particlesVert,
       fragmentShader: particlesFrag,
@@ -62,32 +65,12 @@ export class Particles {
     this.mesh.frustumCulled = false;
 
     const less = new THREE.BufferGeometry();
-    less.setAttribute("position", geometry.getAttribute("position"));
-    less.setDrawRange(0, Math.floor(simulator.textureSize ** 2 / 2));
+    less.setDrawRange(0, Math.floor(count / 2));
     const small = this.material.clone();
     small.uniforms = { ...this.material.uniforms, pointSize: { value: 1.05 } };
     this.foal = new THREE.Points(less, small);
     this.foal.frustumCulled = false;
     this.foal.visible = false;
-  }
-
-  private createGeometry(size: number): THREE.BufferGeometry {
-    const geometry = new THREE.BufferGeometry();
-    const positions = new Float32Array(size * size * 3);
-
-    // Each vertex position is actually UV coordinates for texture lookup
-    for (let i = 0; i < size; i++) {
-      for (let j = 0; j < size; j++) {
-        const index = (i * size + j) * 3;
-        positions[index + 0] = (j + 0.5) / size; // u
-        positions[index + 1] = (i + 0.5) / size; // v
-        positions[index + 2] = 0;
-      }
-    }
-
-    geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-
-    return geometry;
   }
 
   update(): void {
@@ -98,6 +81,11 @@ export class Particles {
     this.material.uniforms.color3.value = this.settings.color3;
     this.material.uniforms.hoverColor.value = this.settings.hoverColor;
     this.material.uniforms.pointSize.value = this.settings.pointSize;
+  }
+
+  /** 바람에 먼지로 흩어진 정도 */
+  blow(away: number): void {
+    this.material.uniforms.uAway.value = away;
   }
 
   /** 태극, 등불, 무궁화 빛으로 물든 정도 */

@@ -8,13 +8,10 @@ uniform float dieSpeed;
 uniform float radius;
 uniform float curlSize;
 uniform float attraction;
-uniform float initAnimation;
-uniform vec3 followPoint;
 uniform vec3 mousePosition;
 uniform float mouseStrength;
 uniform sampler2D uSurface; // 말의 꼭짓점마다 지금 자리
 uniform sampler2D uFaces;   // 넓이에 비례해 면을 담은 표
-uniform bool uReady;
 uniform uint uFrame;
 
 #include "./noise.glsl"
@@ -27,14 +24,6 @@ uvec4 shuffle(uvec4 v) {
   v ^= v >> 16u;
   v.x += v.y * v.w; v.y += v.z * v.x; v.z += v.x * v.y; v.w += v.y * v.z;
   return v;
-}
-
-/** 말이 오기 전까지 점마다 떠 있을 둥근 자리 */
-vec4 onBall() {
-  vec4 r = vec4(shuffle(uvec4(uvec2(gl_FragCoord.xy), 0u, 3u)) >> 8u) / 16777216.0;
-  float height = 2.0 * r.y - 1.0;
-  vec2 around = vec2(cos(r.x * 6.2832), sin(r.x * 6.2832)) * sqrt(1.0 - height * height);
-  return vec4(vec3(around, height) * 50.0 * pow(r.z, 1.0 / 3.0), r.w);
 }
 
 /** 말의 겉면에서 아무 자리나 하나. w는 0~1의 아무 값 */
@@ -53,7 +42,7 @@ vec4 onHorse() {
 void main() {
   vec2 uv = gl_FragCoord.xy / resolution.xy;
   vec4 positionInfo = texture2D(texturePosition, uv);
-  vec4 defaultPos = uReady ? onHorse() : onBall();
+  vec4 defaultPos = onHorse();
 
   vec3 position = positionInfo.xyz;
   float life = positionInfo.a - dieSpeed;

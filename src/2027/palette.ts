@@ -1,3 +1,5 @@
+import { signOf } from "../feasts";
+import type { Look } from "../look";
 import type { ColorId } from "../zodiac";
 
 export type RGB = [number, number, number];
@@ -202,24 +204,40 @@ export function mixPalettes(a: Palette, b: Palette, t: number): Palette {
   ) as Palette;
 }
 
+/** 대부분의 프레임은 바로 앞 프레임과 색이 같다 */
+let latest = { key: "", palette: {} as Palette };
+
 /** night 0은 낮, 1은 밤이고 그 사이에 노을과 땅거미가 있다. 해와 달은 노을 속에서도 제 색을 지킨다. */
 export function paletteAt(color: ColorId, night: number, moon: number): Palette {
+  const key = `${color} ${night} ${moon}`;
+  if (key === latest.key) return latest.palette;
   const stops = stopsOf(color);
   const at = night * (stops.length - 1);
   const i = Math.min(Math.floor(at), stops.length - 2);
   const [sun, last] = [stops[0], stops[stops.length - 1]];
-  return {
+  const palette = {
     ...mixPalettes(stops[i], stops[i + 1], at - i),
     orb: mix(sun.orb, last.orb, moon),
     orbLight: mix(sun.orbLight, last.orbLight, moon),
   };
+  latest = { key, palette };
+  return palette;
 }
 
-/** 말의 배경색이 노을빛을 거쳐 양의 하늘이 된다. 밤이면 땅거미도 거친다. */
-export function skyFrom(paper: RGB, color: ColorId, to: RGB, night: number, t: number): RGB {
-  const [, dusk, twilight] = stopsOf(color);
-  const path = night > 0.5 ? [paper, dusk.sky, twilight.sky, to] : [paper, to];
-  const at = t * (path.length - 1);
-  const i = Math.min(Math.floor(at), path.length - 2);
-  return mix(path[i], path[i + 1], at - i);
+/** 현충일에는 양털도 언덕도 색이 빠진다 */
+export function faded(palette: Palette): Palette {
+  return Object.fromEntries(
+    Object.entries(palette).map(([key, [r, g, b]]) => {
+      const grey = r * 0.3 + g * 0.6 + b * 0.1;
+      return [key, [grey, grey, grey]];
+    }),
+  ) as Palette;
+}
+/** 색이 빠지는 정도 */
+export const FADED = 0.88;
+
+/** 띠가 바뀔 때 말의 배경과 양의 하늘이 만나는 빛 */
+export function skyOf({ color, night, moon, feast }: Look): RGB {
+  const palette = paletteAt(color, night, Number(moon));
+  return mix(palette.sky, faded(palette).sky, signOf(feast) === "grey" ? FADED : 0);
 }
