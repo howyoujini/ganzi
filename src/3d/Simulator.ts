@@ -1,9 +1,21 @@
 import * as THREE from "three";
+import { signsOf } from "../feasts";
 import positionFrag from "../shaders/position.frag";
 import throughVert from "../shaders/through.vert";
 import { MeshSampler } from "../utils/MeshSampler";
 import { FBOHelper } from "./FBOHelper";
 import { type HorseData, HorseLoader } from "./HorseLoader";
+
+/** 모델에서 목과 머리의 자리를 알려 주는 꼭짓점 번호. 두 개면 그 가운데다. */
+const ANCHORS = {
+  uCrest: [83, 84],
+  uThroat: [72, 73],
+  uNear: [376, 377],
+  uFar: [31, 33],
+  uNose: [115, 115],
+  uBrow: [104, 104],
+  uPoll: [87, 87],
+};
 
 export interface SimulatorSettings {
   speed: number;
@@ -22,8 +34,7 @@ export class Simulator {
   private positionRenderTarget2: THREE.WebGLRenderTarget;
   private currentPositionRenderTarget: THREE.WebGLRenderTarget;
 
-  private defaultPositionTexture: THREE.DataTexture;
-  private positionMaterial: THREE.ShaderMaterial;
+  readonly positionMaterial: THREE.ShaderMaterial;
 
   private followPoint: THREE.Vector3 = new THREE.Vector3();
   private followPointTime: number = 0;
@@ -33,12 +44,25 @@ export class Simulator {
   private horseLoader: HorseLoader;
   private horseData: HorseData | null = null;
   private meshSampler: MeshSampler | null = null;
+  /** 꼭짓점의 지금 자리와, 면을 고르는 표 */
+  private surfaceTexture: THREE.DataTexture | null = null;
+  private facesTexture: THREE.DataTexture | null = null;
+  private meshMatrix = new THREE.Matrix4();
   private horseScene: THREE.Group = new THREE.Group();
   private isHorseLoaded: boolean = false;
   private frameCount: number = 0;
-  private updateFrequency: number = 1; // Update every frame (no skip)
 
   public settings: SimulatorSettings;
+  /** 봄, 여름, 가을, 겨울이 섞인 정도 */
+  season = [0, 0, 0, 0];
+  /** 추위, 더위, 졸음 */
+  feel = [0, 0, 0];
+  /** 공휴일의 그림이 나타난 정도 */
+  signs = signsOf();
+  /** 엎드린 정도. 쉬는 날과 세배하는 날 */
+  private get down(): number {
+    return Math.min(1, this.signs.rest + this.signs.bow);
+  }
 
   constructor(renderer: THREE.WebGLRenderer, amount: number = 256 * 256) {
     this.fboHelper = new FBOHelper(renderer);
@@ -58,15 +82,15 @@ export class Simulator {
     this.positionRenderTarget2 = this.fboHelper.createRenderTarget(this.size, this.size);
     this.currentPositionRenderTarget = this.positionRenderTarget1;
 
-    // Create default position texture (will be updated when horse loads)
-    this.defaultPositionTexture = this.createDefaultPositionTexture();
-
     // Create position material
     this.positionMaterial = new THREE.ShaderMaterial({
       uniforms: {
         resolution: { value: new THREE.Vector2(this.size, this.size) },
         texturePosition: { value: null },
-        textureDefaultPosition: { value: this.defaultPositionTexture },
+        uSurface: { value: null },
+        uFaces: { value: null },
+        uReady: { value: false },
+        uFrame: { value: 0 },
         time: { value: 0 },
         speed: { value: this.settings.speed },
         dieSpeed: { value: this.settings.dieSpeed },
@@ -82,9 +106,6 @@ export class Simulator {
       fragmentShader: positionFrag,
     });
 
-    // Initialize position texture
-    this.initPositionTexture();
-
     // Load horse model
     this.horseLoader = new HorseLoader();
     this.loadHorse();
@@ -96,7 +117,11 @@ export class Simulator {
       this.horseData = await this.horseLoader.loadDefaultHorse();
 
       // Create mesh sampler from the loaded mesh
-      this.meshSampler = new MeshSampler(this.horseData.mesh);
+      const sampler = new MeshSampler(this.horseData.mesh);
+      this.meshSampler = sampler;
+      const { places, faces, side } = sampler;
+      this.surfaceTexture = this.fboHelper.createDataTexture(places, places.length / 4, 1);
+      this.facesTexture = this.fboHelper.createDataTexture(faces, side, side);
 
       // Setup horse scene
       this.horseScene.add(this.horseData.scene);
@@ -106,7 +131,11 @@ export class Simulator {
       this.horseScene.visible = false;
 
       // Initial sample
-      this.updateHorsePositions();
+      this.updateHorsePositions(0);
+      const { uniforms } = this.positionMaterial;
+      uniforms.uSurface.value = this.surfaceTexture;
+      uniforms.uFaces.value = this.facesTexture;
+      uniforms.uReady.value = true;
       this.isHorseLoaded = true;
       this.initAnimation = 0;
 
@@ -116,73 +145,85 @@ export class Simulator {
     }
   }
 
-  private updateHorsePositions(): void {
-    if (!this.meshSampler || !this.horseData) return;
+  /** 달리는 빠르기. 더우면 처지고, 졸리면 꿈속처럼 느려진다. 쉬는 날에는 바람만 잔잔히 분다. */
+  get pace(): number {
+    const [, heat, sleepy] = this.feel;
+    const { grey } = this.signs;
+    const run = 1 + 0.12 * this.season[0] - 0.3 * heat - 0.5 * sleepy;
+    return run * (1 - 0.5 * grey) * (1 - 0.65 * this.down);
+  }
 
-    const count = this.size * this.size;
+  /** 모델 좌표에서 계절과 졸음에 맞는 자세를 더한다. 머리는 +z, 등은 +y */
+  private pose(vertex: THREE.Vector3, time: number): void {
+    const [cold, heat, sleepy] = this.feel;
+    const [spring, , autumn] = this.season;
+    const { grey, bow } = this.signs;
+    const rest = this.down;
+    const { smoothstep } = THREE.MathUtils;
 
-    // Sample from morphed mesh (animation applied)
-    const positions = this.meshSampler.sampleMorphed(count);
+    // 천고마비: 가을에는 배가 둥글게 살찐다
+    const belly = Math.max(0, 1 - ((vertex.z + 12) / 92) ** 2) * smoothstep(vertex.y, 58, 82);
+    vertex.x *= 1 + 0.35 * autumn * belly;
+    vertex.y += (vertex.y - 112) * autumn * belly * (vertex.y < 112 ? 0.5 : 0.1);
+
+    // 졸거나 지치면 목이 앞으로 꺾이고, 졸 때는 꾸벅거린다
+    const nod =
+      sleepy * (0.42 + 0.14 * Math.sin(time * 1.5)) * (1 - 0.5 * rest) +
+      heat * 0.2 +
+      grey * 0.4 +
+      this.greet(time) * bow;
+    const neck = smoothstep(vertex.z, 38, 92) * smoothstep(vertex.y, 104, 124);
+    if (neck > 0 && nod > 0) {
+      const angle = nod * neck;
+      const [y, z] = [vertex.y - 132, vertex.z - 42];
+      vertex.y = 132 + y * Math.cos(angle) - z * Math.sin(angle);
+      vertex.z = 42 + z * Math.cos(angle) + y * Math.sin(angle);
+    }
+
+    // 쉬는 날과 세배하는 날에는 다리를 접고 엎드려 천천히 숨을 쉰다
+    if (rest > 0.001) {
+      const leg = 64 - vertex.y;
+      if (leg > 0) {
+        vertex.y += leg * 0.94 * rest;
+        vertex.z *= 1 - 0.25 * rest * Math.min(1, leg / 40);
+      } else {
+        vertex.y += Math.sin(time * 1.5) * 1.6 * rest * Math.min(1, -leg / 40);
+      }
+      vertex.y -= (56 + 0.45 * Math.max(0, -62 - vertex.z)) * rest;
+    }
+
+    // 추우면 이따금 몸서리를 치고, 봄에는 한 걸음마다 더 높이 뛴다
+    const chill = cold * (0.3 + 0.7 * smoothstep(Math.sin(time * 1.4), 0, 0.7));
+    vertex.z += Math.sin(time * 58) * 2 * chill;
+    vertex.y += Math.sin(time * 47) * 1.1 * chill;
+    vertex.y += Math.abs(Math.sin(time * 1.12 * Math.PI)) * 14 * spring * (1 - sleepy) * (1 - rest);
+  }
+
+  /** 목과 머리의 지금 자리를 채운다. 모델이 아직 없으면 false */
+  follow(places: Record<string, { value: unknown }>): boolean {
+    if (!this.meshSampler || !this.isHorseLoaded) return false;
+    const other = new THREE.Vector3();
+    for (const [name, [a, b]] of Object.entries(ANCHORS)) {
+      const place = places[name].value as THREE.Vector3;
+      this.meshSampler.vertexAt(a, place).lerp(this.meshSampler.vertexAt(b, other), 0.5);
+    }
+    return true;
+  }
+
+  private updateHorsePositions(time: number): void {
+    if (!this.meshSampler || !this.horseData || !this.surfaceTexture) return;
 
     // Apply scene transforms
     this.horseScene.updateMatrixWorld(true);
-    const matrix = new THREE.Matrix4();
-    matrix.multiplyMatrices(this.horseScene.matrixWorld, this.horseData.mesh.matrixWorld);
-
-    const tempVec = new THREE.Vector3();
-    for (let i = 0; i < count; i++) {
-      tempVec.set(positions[i * 4 + 0], positions[i * 4 + 1], positions[i * 4 + 2]);
-      tempVec.applyMatrix4(matrix);
-      positions[i * 4 + 0] = tempVec.x;
-      positions[i * 4 + 1] = tempVec.y;
-      positions[i * 4 + 2] = tempVec.z;
-    }
-
-    // Reuse existing texture instead of creating new one
-    const textureData = this.defaultPositionTexture.image.data as unknown as Float32Array;
-    textureData.set(positions);
-    this.defaultPositionTexture.needsUpdate = true;
-  }
-
-  private createDefaultPositionTexture(): THREE.DataTexture {
-    const data = new Float32Array(this.size * this.size * 4);
-
-    for (let i = 0; i < this.size * this.size; i++) {
-      // Spherical distribution as default
-      const phi = Math.random() * Math.PI * 2;
-      const theta = Math.acos(2 * Math.random() - 1);
-      const radius = 50 * Math.cbrt(Math.random());
-
-      data[i * 4 + 0] = radius * Math.sin(theta) * Math.cos(phi);
-      data[i * 4 + 1] = radius * Math.sin(theta) * Math.sin(phi);
-      data[i * 4 + 2] = radius * Math.cos(theta);
-      data[i * 4 + 3] = Math.random();
-    }
-
-    return this.fboHelper.createDataTexture(data, this.size, this.size);
-  }
-
-  private initPositionTexture(): void {
-    const copyMaterial = new THREE.ShaderMaterial({
-      uniforms: {
-        tDiffuse: { value: this.defaultPositionTexture },
-        resolution: { value: new THREE.Vector2(this.size, this.size) },
-      },
-      vertexShader: throughVert,
-      fragmentShader: `
-        precision highp float;
-        uniform sampler2D tDiffuse;
-        uniform vec2 resolution;
-        void main() {
-          vec2 uv = gl_FragCoord.xy / resolution.xy;
-          gl_FragColor = texture2D(tDiffuse, uv);
-        }
-      `,
+    const matrix = this.meshMatrix.multiplyMatrices(
+      this.horseScene.matrixWorld,
+      this.horseData.mesh.matrixWorld,
+    );
+    this.meshSampler.morph((vertex) => {
+      this.pose(vertex, time);
+      vertex.applyMatrix4(matrix);
     });
-
-    this.fboHelper.render(copyMaterial, this.positionRenderTarget1);
-    this.fboHelper.render(copyMaterial, this.positionRenderTarget2);
-    copyMaterial.dispose();
+    this.surfaceTexture.needsUpdate = true;
   }
 
   get positionTexture(): THREE.Texture {
@@ -197,13 +238,24 @@ export class Simulator {
     return this.horseScene;
   }
 
-  setFollowPoint(x: number, y: number, z: number): void {
-    this.followPoint.set(x, y, z);
-  }
-
   setMousePosition(x: number, y: number, z: number, strength: number): void {
     this.positionMaterial.uniforms.mousePosition.value.set(x, y, z);
     this.positionMaterial.uniforms.mouseStrength.value = strength;
+  }
+
+  /** 7초에 한 번 고개를 땅까지 숙였다가 천천히 든다. */
+  private greet(time: number): number {
+    const { smoothstep } = THREE.MathUtils;
+    const beat = time % 7;
+    return 1.15 * smoothstep(beat, 1, 2.6) * (1 - smoothstep(beat, 4.4, 6));
+  }
+
+  /** 엎드리는 날에는 다리가 몸 밑에 모인 순간까지만 달리고 멈춘다. */
+  private stride(step: number): number {
+    const action = this.horseData?.action;
+    if (!action || this.down < 0.02) return step;
+    const left = (0.55 - action.time / action.getClip().duration + 1) % 1;
+    return left > 0.99 ? 0 : Math.min(step * 3, left);
   }
 
   update(dt: number, time: number): void {
@@ -211,12 +263,9 @@ export class Simulator {
 
     // Update horse animation
     if (this.horseData?.mixer) {
-      this.horseData.mixer.update(dt);
+      this.horseData.mixer.update(this.stride(dt * this.pace));
 
-      // Update particle positions from animated mesh (skip frames for performance)
-      if (this.isHorseLoaded && this.frameCount % this.updateFrequency === 0) {
-        this.updateHorsePositions();
-      }
+      if (this.isHorseLoaded) this.updateHorsePositions(time);
     }
 
     // Update init animation
@@ -247,6 +296,7 @@ export class Simulator {
     // Update uniforms
     this.positionMaterial.uniforms.texturePosition.value = temp.texture;
     this.positionMaterial.uniforms.time.value = time;
+    this.positionMaterial.uniforms.uFrame.value = this.frameCount;
     this.positionMaterial.uniforms.speed.value = this.settings.speed;
     this.positionMaterial.uniforms.dieSpeed.value = this.settings.dieSpeed;
     this.positionMaterial.uniforms.radius.value = this.settings.radius;
@@ -262,7 +312,8 @@ export class Simulator {
   dispose(): void {
     this.positionRenderTarget1.dispose();
     this.positionRenderTarget2.dispose();
-    this.defaultPositionTexture.dispose();
+    this.surfaceTexture?.dispose();
+    this.facesTexture?.dispose();
     this.positionMaterial.dispose();
   }
 }

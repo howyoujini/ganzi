@@ -21,8 +21,8 @@ void main() {
 
   // Calculate mouse distance
   float mouseDist = length(positionInfo.xyz - mousePosition);
-  float mouseRadius = 40.0;
-  vMouseDist = mouseStrength > 0.0 ? clamp(1.0 - mouseDist / mouseRadius, 0.0, 1.0) : 0.0;
+  float mouseRadius = 30.0;
+  vMouseDist = mouseStrength * smoothstep(mouseRadius, 0.0, mouseDist);
 
   vec4 mvPosition = modelViewMatrix * vec4(positionInfo.xyz, 1.0);
   gl_Position = projectionMatrix * mvPosition;

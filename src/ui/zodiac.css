@@ -1,0 +1,343 @@
+/* 뼈대는 하나이고, 재료만 그림을 따른다. 재료는 파일 끝에 있다. */
+.zodiac-bar,
+.zodiac {
+  --surface: #fff;
+  --active: #f0f0f1;
+  --line: rgb(23 23 23 / 0.1);
+  --text: #171717;
+  --muted: #6b6b70;
+  --off: #a8a8ad;
+  --rim: rgb(23 23 23 / 0.14);
+  --holiday: #c8102e;
+  --radius: 10px;
+  --inner: 8px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  color: var(--text);
+  font: 500 14px / 20px "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont,
+    "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  -webkit-tap-highlight-color: transparent;
+  color-scheme: light;
+}
+[data-theme="dark"].zodiac-bar,
+[data-theme="dark"].zodiac {
+  --surface: #19191b;
+  --active: #2c2c2f;
+  --line: rgb(237 237 237 / 0.14);
+  --text: #ededed;
+  --muted: #a1a1a6;
+  --off: #66666c;
+  --rim: rgb(237 237 237 / 0.34);
+  --holiday: #ff8a8a;
+  color-scheme: dark;
+}
+.zodiac-bar {
+  position: absolute;
+  z-index: 1;
+  top: 26px;
+  left: 24px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.zodiac-bar button {
+  position: relative;
+  height: 40px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.06);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.16s var(--ease),
+    color 0.16s var(--ease),
+    border-color 0.16s var(--ease);
+}
+/* 보이는 크기는 40, 누르는 크기는 48 */
+.zodiac-bar button::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+}
+.zodiac-bar button:hover,
+.zodiac-bar:has(+ .zodiac:popover-open) .zodiac-open {
+  background: var(--active);
+}
+.zodiac-open svg {
+  margin-right: -4px;
+  color: var(--muted);
+}
+.zodiac-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--c);
+  box-shadow: inset 0 0 0 1px var(--rim);
+}
+
+.zodiac {
+  position: fixed;
+  inset: 74px auto auto 24px;
+  width: 270px;
+  max-height: calc(100dvh - 86px);
+  overflow-y: auto;
+  margin: 0;
+  padding: 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) + 6px);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+  transition:
+    opacity 0.18s var(--ease),
+    transform 0.18s var(--ease);
+}
+@starting-style {
+  .zodiac:popover-open {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+.zodiac fieldset {
+  display: grid;
+  border: 0;
+  min-width: 0;
+}
+.zodiac legend,
+.zodiac input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.zodiac label {
+  position: relative;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--inner);
+  cursor: pointer;
+  transition: background-color 0.16s var(--ease);
+}
+.zodiac label:hover,
+.zodiac label:has(:checked) {
+  background: var(--active);
+}
+.zodiac button,
+.zodiac select {
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--inner);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: background-color 0.16s var(--ease);
+}
+.zodiac button:hover:enabled,
+.zodiac select:hover {
+  background-color: var(--active);
+}
+.zodiac button:disabled {
+  color: var(--off);
+  cursor: default;
+}
+.zodiac-bar button:focus-visible,
+.zodiac button:focus-visible,
+.zodiac select:focus-visible,
+.zodiac label:has(:focus-visible) {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+.zodiac-month {
+  display: grid;
+  grid-template-columns: auto 1fr 32px 32px;
+  align-items: center;
+}
+.zodiac-month select {
+  appearance: none;
+  field-sizing: content;
+  padding: 0 20px 0 8px;
+  background:
+    linear-gradient(45deg, transparent 50%, var(--muted) 50%) right 11px center / 4px 4px no-repeat,
+    linear-gradient(-45deg, transparent 50%, var(--muted) 50%) right 7px center / 4px 4px no-repeat;
+}
+.zodiac-month svg {
+  display: block;
+  margin: auto;
+}
+.zodiac-week,
+.zodiac-days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  font-weight: 400;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.zodiac-week {
+  padding: 4px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+/* 달마다 줄 수가 달라도 아래가 움직이지 않는다 */
+.zodiac-days {
+  grid-auto-rows: 32px;
+  height: 192px;
+}
+.zodiac-days button:first-child {
+  grid-column-start: var(--first);
+}
+.zodiac-week span:first-child,
+.zodiac-days [data-feast] {
+  color: var(--holiday);
+}
+.zodiac-days [aria-current="date"] {
+  text-decoration: underline;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 5px;
+}
+.zodiac .zodiac-days [aria-pressed="true"] {
+  background: var(--text);
+  color: var(--surface);
+  font-weight: 500;
+}
+.zodiac label:has(:disabled) {
+  background: none;
+  color: var(--off);
+  font-weight: 400;
+  cursor: default;
+}
+.zodiac .zodiac-animals {
+  grid-template-columns: repeat(4, 1fr);
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.zodiac-colors {
+  margin-top: 8px;
+  grid-template-columns: repeat(5, 1fr);
+}
+.zodiac-colors .zodiac-dot {
+  width: 20px;
+  height: 20px;
+}
+.zodiac-themes {
+  grid-template-columns: repeat(3, 1fr);
+  margin-top: 4px;
+}
+.zodiac p {
+  padding: 8px 0 4px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+  text-align: center;
+}
+/* 좁은 화면에서는 오른쪽이 가운데 날짜에 닿으므로 Today를 칩 아래에 둔다 */
+@media (max-width: 560px) {
+  .zodiac-bar {
+    top: 14px;
+    left: 12px;
+    flex-direction: column;
+  }
+  .zodiac {
+    inset: 110px auto auto 12px;
+    max-height: calc(100dvh - 122px);
+  }
+}
+/* 가로로 눕힌 휴대폰에서는 양의 라벨 옆에 놓인다 */
+@media (max-height: 460px) {
+  .zodiac-bar {
+    left: 142px;
+  }
+  .zodiac {
+    left: 142px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .zodiac-bar button,
+  .zodiac,
+  .zodiac label,
+  .zodiac button,
+  .zodiac select {
+    transition: none;
+  }
+}
+
+/* 말: 시계와 같은 종이에 가는 선으로 그린다 */
+[data-animal="horse"]:is(.zodiac-bar, .zodiac) {
+  --line: #2a2a2a;
+  --radius: 0px;
+  --inner: 0px;
+  font-family: "Cormorant Garamond", "Pretendard Variable", Pretendard, -apple-system,
+    BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", serif;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+[data-animal="horse"][data-theme="dark"]:is(.zodiac-bar, .zodiac) {
+  --surface: #1a1a1a;
+  --line: rgb(255 255 255 / 0.8);
+}
+[data-animal="horse"].zodiac {
+  border-radius: 0;
+  box-shadow: none;
+}
+[data-animal="horse"].zodiac-bar button {
+  box-shadow: none;
+}
+[data-animal="horse"] :is(select, .zodiac-days button),
+[data-animal="horse"].zodiac-bar button:last-child {
+  font-size: 17px;
+}
+
+/* 양: 옷에 다는 라벨처럼 천에 고른 색의 실로 꿰맨다 */
+[data-animal="sheep"]:is(.zodiac-bar, .zodiac) {
+  --surface: #fffaf0;
+  --active: #f6e8d6;
+  --line: transparent;
+  --text: #2a0f14;
+  --muted: #7d5f60;
+  --off: #b9a49f;
+  --rim: rgb(42 15 20 / 0.16);
+  --radius: 4px;
+  --inner: 4px;
+  --stitch: var(--thread);
+}
+[data-animal="sheep"][data-theme="dark"]:is(.zodiac-bar, .zodiac) {
+  --surface: #2c1526;
+  --active: #452539;
+  --text: #ffeede;
+  --muted: #c9a9ac;
+  --off: #83636f;
+  --rim: rgb(255 238 222 / 0.36);
+  --stitch: color-mix(in oklab, var(--thread), #ffe3c2 45%);
+}
+[data-animal="sheep"].zodiac-bar button {
+  box-shadow: 0 3px 8px rgb(40 0 10 / 0.24);
+}
+[data-animal="sheep"].zodiac-bar button::before {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border: 1px dashed var(--stitch);
+  border-radius: 2px;
+  pointer-events: none;
+}
+[data-animal="sheep"].zodiac {
+  padding-top: 0;
+  border-radius: 4px;
+  box-shadow: 0 8px 20px rgb(40 0 10 / 0.3);
+}
+[data-animal="sheep"].zodiac::before {
+  content: "";
+  display: block;
+  margin: 8px 4px;
+  border-top: 2px dashed var(--stitch);
+}
+[data-animal="sheep"].zodiac .zodiac-animals {
+  border-top: 1px dashed var(--stitch);
+}
