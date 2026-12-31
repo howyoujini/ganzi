@@ -1,4 +1,21 @@
-import { BLOW, FADE, MEET, smooth } from "../change";
+import {
+  type Body,
+  CLOCK_AT,
+  EACH,
+  FENCE,
+  FLIGHT,
+  HEAD,
+  LEAP,
+  LEGS,
+  OPEN,
+  OPENED,
+  pop,
+  rewound,
+  STITCH,
+  smooth,
+  TUCK,
+  TUCKED,
+} from "../change";
 import { easeSigns, isStill, signsOf } from "../feasts";
 import type { Look } from "../look";
 import { now } from "../utils/now";
@@ -7,7 +24,16 @@ import { Comb } from "./Comb";
 import grainFrag from "./grain.frag";
 import { drawTime } from "./numerals";
 import { Painter } from "./Painter";
-import { FADED, faded, hex, mixPalettes, type Palette, paletteAt, type RGB } from "./palette";
+import {
+  CREAM,
+  FADED,
+  faded,
+  hex,
+  mixPalettes,
+  type Palette,
+  paletteAt,
+  type RGB,
+} from "./palette";
 
 type Point = [x: number, y: number];
 
@@ -19,10 +45,28 @@ interface Sheep {
   stride: number;
 }
 
-// 말에서 넘어온 뒤의 시간표(초). 먼지가 큰 양으로 뭉침 → 그 양이 첫 번째로 울타리를 넘음 → 시계가 나타남
-const LEAVE_AT = MEET + 2.3;
-const FENCE_AT = MEET + 4.1;
-export const CLOCK_AT = MEET + 4.4;
+/** 양털 뭉치 여덟 개: 가운데 xy, 반지름. grain.frag의 PUFFS와 같다 */
+const PUFFS = [
+  [17, 25, 10],
+  [9, 33, 11],
+  [-3, 36, 12],
+  [-15, 31, 11],
+  [-20, 21, 9.5],
+  [-8, 18, 11],
+  [7, 18, 11],
+  [-2, 26, 13],
+];
+/** 말이 입었을 때의 자리. 말의 몸통 한가운데가 원점이고 말과 같은 자로 잰다 */
+const WORN = [
+  [25, 1, 11],
+  [17, 9, 11],
+  [2, 9, 11.5],
+  [-13, 9, 11],
+  [-25, 2, 10.5],
+  [-8, -6, 11],
+  [12, -6, 11],
+  [1, 1, 12],
+];
 
 const HOP = 0.8;
 const MAX_FLOCK = 16;
@@ -83,7 +127,9 @@ export class HillScene {
   /** 말에서 넘어오기 시작한 때와 말로 넘어가기 시작한 때(초) */
   private came = Number.NEGATIVE_INFINITY;
   private left = Number.POSITIVE_INFINITY;
-  private firstSheep = Number.NEGATIVE_INFINITY;
+  /** 말이었거나 말이 될 양. 넘어올 때는 이 양이 맨 앞이다 */
+  private hero = Number.NEGATIVE_INFINITY;
+  private body?: () => Body | undefined;
   private hops = new Map<number, number>();
   private flock = new Map<number, Sheep>();
 
@@ -102,6 +148,7 @@ export class HillScene {
     readonly painter: Painter,
     private look: Look,
     arriving = false,
+    body?: () => Body | undefined,
   ) {
     waiting = null;
     this.color = look.color;
@@ -118,11 +165,12 @@ export class HillScene {
     container.prepend(canvas);
 
     if (arriving) {
-      if (!this.reducedMotion.matches) {
+      this.body = body;
+      if (this.reducedMotion.matches) this.fade([0, 1]);
+      else {
         this.came = now().getTime() / 1000;
-        this.firstSheep = Math.round(this.came + FENCE_AT);
+        this.hero = Math.round(this.came + FENCE);
       }
-      this.fade([0, 1], MEET);
     }
     this.resize();
     window.addEventListener("resize", this.resize);
@@ -130,28 +178,39 @@ export class HillScene {
     this.frameId = requestAnimationFrame(this.frame);
   }
 
-  /** 말의 화면 위에 겹쳐 있다가 나타나거나 사라진다 */
-  private fade(opacity: number[], at: number): void {
-    const delay = this.reducedMotion.matches ? 0 : at * 1000;
-    this.painter.canvas.animate({ opacity }, { duration: FADE * 1000, delay, fill: "both" });
+  /** 움직임을 줄인 환경에서는 말의 화면 위에서 서서히 나타나고 사라지기만 한다 */
+  private fade(opacity: number[]): void {
+    this.painter.canvas.animate({ opacity }, { duration: 600, fill: "both" });
   }
 
-  /** 털도 숫자도 먼지로 흩어지고 언덕이 가라앉아 하늘빛만 남는다 */
-  leave(look: Look): void {
+  /** 울타리 앞의 양 한 마리가 커다래졌다가 양털을 벗고 말이 된다 */
+  leave(look: Look, body?: () => Body | undefined): void {
     this.setLook(look, this.poster);
-    this.left = now().getTime() / 1000;
     this.painter.canvas.style.pointerEvents = "none";
-    this.fade([1, 0], MEET - 0.3);
+    if (this.reducedMotion.matches) {
+      this.fade([1, 0]);
+      return;
+    }
+    this.body = body;
+    this.left = now().getTime() / 1000;
+    if (this.left > this.came + FENCE) this.hero = Math.round(this.walked);
+  }
+
+  /** 말이 양이 되는 이야기의 어디쯤인지. 다 끝난 뒤에는 끝이 없다 */
+  private ageAt(seconds: number): number {
+    const age = seconds - this.came;
+    return seconds < this.left ? age : Math.min(age, rewound(seconds - this.left));
   }
 
   private feelGoal(arriving = now().getTime() / 1000 < this.came + CLOCK_AT + 1.3): number[] {
     const { cold, heat, sleepy } = this.look.feel;
-    // 말에서 막 태어난 양은 눈을 뜨고 있다
-    return [cold, heat, arriving ? 0 : sleepy];
+    // 말에서 막 태어났거나 말이 되는 양은 눈을 뜨고 있다
+    return [cold, heat, arriving || this.left < Number.POSITIVE_INFINITY ? 0 : sleepy];
   }
 
   private walk(seconds: number, dt: number): void {
-    if (isStill(this.look.feast)) {
+    // 말에서 온 양은 쉬는 날에도 울타리를 넘어 언덕 저편까지 걸어간 뒤에 멈춘다
+    if (isStill(this.look.feast) && this.ageAt(seconds) > FENCE + 3) {
       const settled = this.walked === 0 || this.reducedMotion.matches;
       this.halt ??= settled ? Math.floor(seconds) + 0.5 : Math.ceil(this.walked) + 0.5;
       this.walked = settled ? this.halt : lerp(this.walked, this.halt, 1 - Math.exp(-dt * 1.2));
@@ -277,8 +336,6 @@ export class HillScene {
       this.comb.relax(dt);
     }
 
-    // 아직 투명하면 그리지 않는다
-    if (seconds < this.came + MEET - 0.1) return;
     this.walk(seconds, dt);
     this.setTime(date);
     this.dyeing = still ? 1 : Math.min(1, this.dyeing + dt / 0.8);
@@ -323,10 +380,13 @@ export class HillScene {
     this.lastPalette = dyed;
     const { taegeuk, lantern, flower, beam, grey } = this.signs;
     const color = grey > 0.001 ? mixPalettes(dyed, faded(dyed), grey * FADED) : dyed;
-    const age = seconds - this.came;
-    const out = this.reducedMotion.matches ? 0 : Math.max(0, seconds - this.left);
-    const drop = Math.max(1 - smooth(LEAVE_AT - 0.6, FENCE_AT - 0.3, age), smooth(0, BLOW, out));
+    const age = this.ageAt(seconds);
+    const out = Math.max(0, seconds - this.left);
     this.herd(seconds, age);
+    // 크림색 재킷에 말의 색이 배어든다
+    const dye = smooth(HEAD, HEAD + 0.8, age);
+    const wool = (name: keyof typeof CREAM) =>
+      CREAM[name].map((v, i) => lerp(v, color[name][i], dye));
 
     if (comb.touched || this.combed) {
       painter.setFloats("uComb", comb.columns, comb.rows, comb.data);
@@ -341,7 +401,7 @@ export class HillScene {
       uFeel: this.feel,
       uScarf: this.scarf,
       uDye: [taegeuk, lantern, flower],
-      uBeam: beam * (1 - drop),
+      uBeam: beam,
       uPlain: 1 - Math.max(...Object.values(this.signs)),
       uSky: color.sky,
       uHorizon: color.horizon,
@@ -349,60 +409,121 @@ export class HillScene {
       uFar: color.far,
       uMid: color.mid,
       uFront: color.front,
-      uWoolDeep: color.woolDeep,
-      uWool: color.wool,
-      uWoolLight: color.woolLight,
-      uWoolShine: color.woolShine,
+      uWoolDeep: wool("woolDeep"),
+      uWool: wool("wool"),
+      uWoolLight: wool("woolLight"),
+      uWoolShine: wool("woolShine"),
       uFace: color.face,
       uEye: color.eye,
       uOrb: color.orb,
       uOrbLight: color.orbLight,
-      uOrbAt: this.orbAt(date, drop),
+      uOrbAt: this.orbAt(date),
       uGlowX: this.glowX,
       uGround: this.groundBase,
-      uDrop: drop,
+      ...this.camera(age),
       ...this.flockUniforms(),
-      uInk: smooth(MEET + 0.7, MEET + 1.6, age) * (1 - smooth(0, 0.5, out)),
+      uInk: smooth(HEAD + 0.4, HEAD + 1, age),
+      uBorn: [pop(age - LEGS), pop(age - HEAD)],
+      uOpen: age > OPENED ? 1e5 : smooth(OPEN - 0.2, OPENED, age) ** 2 * Math.hypot(width, height),
+      uJacket: this.jacket(age),
+      uHero: [...this.flock.keys()].indexOf(this.hero),
+      uWorn: Number(age < LEAP),
       uDigitScale: this.digitScale,
       uDigitMix: smooth(0, 1, this.digitMix),
-      uDigitAmount: smooth(CLOCK_AT - 0.3, CLOCK_AT + 1.2, age) * (1 - smooth(0, MEET, out)),
-      uGone: Math.max(1 - smooth(MEET - 0.5, MEET + 0.3, age), smooth(0.4, MEET + FADE, out)),
-      uScatter: Math.max(1 - smooth(MEET - 0.4, MEET + 1.3, age), smooth(0, MEET, out)),
+      uDigitAmount: smooth(CLOCK_AT - 0.3, CLOCK_AT + 1.2, age) * (1 - smooth(0, 0.6, out)),
     });
   }
 
   /** 해는 6시에 떠서 18시에 지고, 달은 18시에 떠서 6시에 진다. */
-  private orbAt(date: Date, drop: number): number[] {
+  private orbAt(date: Date): number[] {
     if (this.poster) {
       // 목표 뒤로 지나가지 않게 언제나 언덕 너머에 낮게 걸려 있다
       const size = this.unit * Math.min(1, this.height / 800);
-      const y = this.height * (1 - drop) - this.groundBase + 62 * size;
+      const y = this.height - this.groundBase + 62 * size;
       return [this.width / 2, y, 120 * size, 0];
     }
     const hour = date.getHours() + date.getMinutes() / 60;
     const progress = ((hour + 6) % 12) / 12;
     const noon = SUN_HEIGHT.reduce((sum, height, i) => sum + height * this.season[i], 0);
-    const y =
-      this.height * (0.74 - Math.sin(progress * Math.PI) * lerp(noon, 0.41, this.moon) + drop);
+    const y = this.height * (0.74 - Math.sin(progress * Math.PI) * lerp(noon, 0.41, this.moon));
     const { sun: first, moon: full, star } = this.signs;
     const special = first + full;
     // 첫 해는 언덕에 반쯤 걸리고, 보름달은 양 떼 뒤에 가득 찬다
-    const low = this.groundBase - (first * 74 + full * 150) * this.unit + this.height * drop;
+    const low = this.groundBase - (first * 74 + full * 150) * this.unit;
     const x = lerp(0.1 + 0.8 * progress, 0.5, special);
     // 세로 화면에서는 두 줄로 쌓인 숫자의 어깨 위에 뜬다
     const high = this.width < this.height ? 0.17 : 0.3;
     // 성탄절에는 해와 달이 양 떼가 걸어가는 쪽의 별빛 하나로 작아진다
     return [
       this.width * lerp(x, 0.9, star),
-      this.height - lerp(lerp(y, low, special), this.height * (high + drop), star),
+      this.height - lerp(lerp(y, low, special), this.height * high, star),
       (74 + first * 66 + full * 106 - star * 67) * this.unit,
       star,
     ];
   }
 
+  /** 가운데에 서는 큰 양의 크기 */
+  private get big(): number {
+    return Math.min((this.width * 0.72) / 70, (this.height * 0.46) / 52);
+  }
+
+  private pieces = new Float32Array(PUFFS.length * 4);
+
+  /** 재킷이 될 털 뭉치들. 앞에서 날아와 달리는 말에 붙고, 말이 숨으면 양의 몸으로 부푼다 */
+  private jacket(age: number): Float32Array {
+    const { width, height } = this;
+    const big = this.big;
+    const pieces = this.pieces;
+    const body = age < TUCKED ? this.body?.() : undefined;
+    const puffed = smooth(TUCK + 0.2, TUCKED, age);
+    // 벗을 때는 바람에 뒤로 날아간다
+    const ahead = this.left === Number.POSITIVE_INFINITY ? 1 : -1;
+    PUFFS.forEach(([px, py, pr], i) => {
+      let [x, y, r] = [px, py, pr];
+      if (body) {
+        const start = STITCH + i * EACH;
+        const flown = Math.min(1, Math.max(0, (age - start) / FLIGHT)) ** 1.6;
+        const k = body.scale / big;
+        const [wx, wy, wr] = WORN[i];
+        const [cos, sin] = [Math.cos(body.tilt), Math.sin(body.tilt)];
+        // 붙는 순간 찌그러졌다가 통통 부푼다
+        const land = pop(age - start - FLIGHT);
+        const flying = 1 - flown;
+        x = (body.x - width / 2) / big + (wx * cos - wy * sin) * k;
+        y = (height * 0.48 - body.y) / big + 26 + (wx * sin + wy * cos) * k;
+        x += (flying * width * 0.75 * ahead) / big;
+        y += ((Math.sin(flown * Math.PI) * 0.16 + flying * ((i % 3) - 1) * 0.2) * height) / big;
+        r = wr * k * (0.72 + 0.28 * land);
+      }
+      pieces[i * 4] = lerp(x, px, puffed);
+      pieces[i * 4 + 1] = lerp(y, py, puffed);
+      pieces[i * 4 + 2] = lerp(r, pr, puffed);
+    });
+    return pieces;
+  }
+
+  /** 변신하는 동안에는 양을 가까이서 따라 걷다가, 울타리를 넘을 때까지 천천히 물러난다 */
+  private camera(age: number): { uCam: number[]; uZoom: number } {
+    const { height } = this;
+    const big = this.big;
+    const back = smooth(LEAP, FENCE - 0.1, age);
+    if (back === 1) return { uCam: [0, 0, 0, 0], uZoom: 1 };
+    const x = this.placeOf(this.hero);
+    const y = height - this.groundAt(x) - 2;
+    return {
+      uCam: [x, y, lerp(this.width / 2, x, back), lerp(height * 0.52 - 26 * big, y, back)],
+      uZoom: (big / this.unit) ** (1 - back),
+    };
+  }
+
+  /** n번째 양이 지금 걷고 있는 가로 자리 */
+  private placeOf(n: number): number {
+    return this.width / 2 + (this.walked - n) * 132 * this.unit;
+  }
+
   /** n번째 양은 정확히 n초에 울타리 위에 있다. 누르면 그 자리에서 폴짝 뛴다. */
   private herd(seconds: number, age: number): void {
-    const { width, height, unit, flock } = this;
+    const { width, unit, flock } = this;
     const gap = 132 * unit;
     const reach = Math.min(Math.ceil(width / 2 / gap) + 1, MAX_FLOCK / 2 - 1);
     const current = Math.floor(this.walked);
@@ -411,16 +532,18 @@ export class HillScene {
     const lamb = this.signs.young;
     const lying = Math.min(1, this.signs.bow + this.signs.rest);
     const calm = 1 - Math.min(1, lying + this.signs.grey);
+    const coming = age < FENCE && seconds < this.left;
     // 말에서 태어난 양은 좁은 화면에서도 울타리에 오기 전부터 가운데에 있다
-    const last = Math.max(current + reach, age < FENCE_AT ? this.firstSheep : current);
-    for (let i = Math.max(current - reach, this.firstSheep) * 2; i <= last * 2; i++) {
+    const last = Math.max(current + reach, coming ? this.hero : current);
+    const first = seconds < this.left ? this.hero : Number.NEGATIVE_INFINITY;
+    for (let i = Math.max(current - reach, first) * 2; i <= last * 2; i++) {
       // 반 박자 뒤에는 새끼 양이 따라온다. 네 마리에 한 마리꼴이다
       const n = i / 2;
       const small = i % 2 !== 0;
       if (small && (lamb < 0.01 || Math.floor(n) % 4 || flock.size >= MAX_FLOCK - 1)) continue;
       const size = small ? 0.58 * lamb : 1;
       const since = this.walked - n;
-      const x = width / 2 + since * gap;
+      const x = this.placeOf(n);
       const airborne = Math.abs(since) < HOP / 2;
       let jump = airborne ? Math.cos((since / HOP) * Math.PI) * 54 * unit : 0;
       if (small) jump += Math.abs(Math.sin(seconds * 7)) * 7 * unit;
@@ -438,19 +561,14 @@ export class HillScene {
         scale: unit * size,
         stride,
       };
-      if (n === this.firstSheep) {
-        // 말에서 태어난 큰 양이 작아지며 무리의 첫 번째 양이 된다
-        const t = smooth(LEAVE_AT, FENCE_AT, age);
-        const big = Math.min((width * 0.72) / 70, (height * 0.46) / 52);
-        sheep.x = lerp(width / 2, x, t);
-        sheep.y = lerp(height * 0.48 + 26 * big, sheep.y, t) - Math.sin(t * Math.PI) * 30 * unit;
-        sheep.scale = big * (unit / big) ** t;
-        sheep.tilt *= t;
-        if (t < 1) sheep.stride = 0.6 + t * 9;
+      if (n === this.hero && age < FENCE) {
+        // 털 속에서 갈아입느라 들썩거리다가, 땅이 보이면 걷기 시작한다
+        const busy = smooth(TUCK + 0.3, TUCKED, age) * (1 - smooth(HEAD, HEAD + 0.5, age));
+        const free = smooth(HEAD, OPENED, age);
+        sheep.y += jump * (1 - free);
+        sheep.tilt = sheep.tilt * free + Math.sin(age * 30) * 0.07 * busy;
       }
       flock.set(n, sheep);
-      // 큰 양이 자리를 비울 때까지 다음 양은 기다린다
-      if (age < LEAVE_AT + 0.8) break;
     }
     for (const [n, start] of this.hops) if (seconds - start > 0.6) this.hops.delete(n);
   }

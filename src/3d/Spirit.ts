@@ -1,8 +1,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
-import { type RGB, skyOf } from "../2027/palette";
-import { BLOW, GATHER, MEET, smooth } from "../change";
+import { type Body, OPENED, rewound, STITCH, smooth, TUCK, TUCKED } from "../change";
 import { easeSigns, signOf, signsOf } from "../feasts";
 import type { Look } from "../look";
 import { Strain } from "../utils/strain";
@@ -70,14 +69,11 @@ export class Spirit {
   private lift = 0;
   private narrow = false;
   private gone = false;
-  /** 먼지로 흩어진 정도와, 흩어지는 중인지(1) 뭉치는 중인지(-1) */
-  private away = 0;
+  /** 양이 되는 중인지(1) 양에서 돌아오는 중인지(-1), 그리고 흐른 시간 */
   private going = 0;
-  /** 양의 화면에 가려져 있을 남은 시간 */
-  private hidden = 0;
-  /** 양의 화면과 만나는 하늘빛 */
-  private sky: RGB = [1, 1, 1];
-  private ground = new THREE.Color();
+  private passed = 0;
+  private front = new THREE.Vector3();
+  private rear = new THREE.Vector3();
   private strain = new Strain();
   private density = Math.min(window.devicePixelRatio, 2);
   /** 첫 화면을 그릴 준비가 끝나는 때 */
@@ -170,23 +166,33 @@ export class Spirit {
     this.ready = this.prepare();
   }
 
-  /** 달리기 시작한다. 양에서 넘어왔으면 먼지에서 뭉친다. */
+  /** 달리기 시작한다. 양에서 넘어왔으면 양털 속에서 튀어나온다. */
   start(arriving: boolean): void {
     if (this.gone) return;
     this.clock.getDelta(); // 준비하느라 흐른 시간은 세지 않는다
-    if (arriving && !this.stillness.matches) {
-      this.away = 1;
-      this.going = -1;
-      this.hidden = MEET - 0.3; // 양의 화면이 옅어지는 동안 이미 뭉치기 시작한다
-      this.sky = skyOf(this.look);
-    }
+    if (arriving && !this.stillness.matches) this.going = -1;
     this.animate();
   }
 
-  /** 달리던 채로 흩어지며 배경이 look의 하늘빛이 된다. */
-  leave(look: Look): void {
-    this.sky = skyOf(look);
+  /** 달리던 채로 재킷을 입고, 그 속으로 들어간다. */
+  leave(): void {
     if (!this.stillness.matches) this.going = 1;
+  }
+
+  /** 재킷이 달리는 몸을 따라다니도록 몸통의 자리를 알려준다 */
+  get body(): Body {
+    const { camera } = this;
+    const { clientWidth: width, clientHeight: height } = this.container;
+    const rear = this.simulator.trunk(0, this.rear).project(camera);
+    const front = this.simulator.trunk(1, this.front).project(camera);
+    const across = ((front.x - rear.x) * width) / 2;
+    const up = ((front.y - rear.y) * height) / 2;
+    return {
+      x: ((front.x + rear.x + 2) * width) / 4,
+      y: ((2 - front.y - rear.y) * height) / 4,
+      scale: height / (2 * Math.tan(Math.PI / 6) * camera.position.length()),
+      tilt: Math.atan2(up, across),
+    };
   }
 
   /** 화면에 맞춰 그림의 크기를 정한다 */
@@ -337,21 +343,29 @@ export class Spirit {
     const real = this.clock.getDelta();
     const dt = Math.min(real, 0.1);
     const time = this.clock.elapsedTime;
-    this.hidden -= real;
-    if (this.hidden > 0.1) return;
+    if (this.going) this.passed += real;
+    // 이야기의 어디쯤인지. 바뀌는 중이 아니면 아직 아무 일도 없다
+    const age = this.going > 0 ? this.passed : this.going < 0 ? rewound(this.passed) : 0;
+    if (this.going < 0 && age > OPENED + 0.3) return; // 양의 세상에 가려져 있다
+    if (this.going < 0 && age <= 0) this.going = 0;
+    const dressed = smooth(STITCH, STITCH + 0.5, age);
     if (this.strain.feel(real) && this.density > 0.8) {
       this.density = Math.max(0.8, this.density * 0.8);
       this.renderer.setPixelRatio(this.density);
       this.onResize();
     }
-    this.away += (this.going * dt) / (this.going > 0 ? BLOW : GATHER);
-    this.away = Math.min(1, Math.max(0, this.away));
-    if (this.away === 0) this.going = Math.max(0, this.going);
 
     // Update controls
     const nearer = this.zoom * (1 - Math.exp(-dt * 12));
     this.zoom -= nearer;
     this.camera.position.multiplyScalar(Math.exp(nearer));
+    if (this.going > 0) {
+      // 재킷이 맞도록 옆모습이 보이는 처음 자리로 돌아온다
+      const { position } = this.camera;
+      const away = position.length();
+      position.lerp(this.front.set(away, 0, 0), 1 - Math.exp(-dt * 5));
+      position.setLength(away + (this.home - away) * (1 - Math.exp(-dt * 5)));
+    }
     this.controls.update();
     this.updateHover(dt);
 
@@ -376,19 +390,19 @@ export class Spirit {
     this.dye(this.stillness.matches ? 1 : 1 - Math.exp(-dt * 6));
 
     // Update simulation
+    simulator.tuck = smooth(TUCK, TUCKED, age);
     simulator.update(dt, time);
 
     // Update particles
     this.particles.update();
-    this.particles.blow(this.away);
     const onWhite = this.paper === 0xffffff;
     const room = Math.tan(Math.PI / 6) * this.camera.position.length() * this.camera.aspect;
     const { taegeuk, lantern, flower } = this.signs;
     this.particles.dye(taegeuk, lantern, flower, time, !look.dark);
     this.particles.lead(this.signs.young, time, room);
     const sign = signOf(look.feast);
-    // 해와 달, 계절은 말이 흩어지기 전에 물러나고 다 뭉친 뒤에 나온다
-    const settled = this.going <= 0 && this.away < 0.3;
+    // 해와 달, 계절은 재킷을 입는 동안 물러나 있는다
+    const settled = dressed < 0.3;
     const orb =
       settled && (sign === "sun" || sign === "moon" || sign === "beam") ? sign : undefined;
     this.orb.update(orb, this.camera, dt, onWhite);
@@ -410,7 +424,7 @@ export class Spirit {
       COATS[look.color][2],
       onWhite,
       this.renderer.domElement.height,
-      1 - smooth(0, 0.35, this.away),
+      1 - dressed,
     );
     const weather = settled ? look.season : -1;
     this.air.render(this.renderer, this.camera, dt, flow, weather, onWhite, this.signs.grey);
@@ -424,19 +438,8 @@ export class Spirit {
     }
   }
 
-  /** 종이색에서 하늘빛 사이의 배경. 번짐이 배경을 하얗게 띄우지 않도록 먼저 끈다 */
   private backdrop(): void {
-    const ground = this.ground.copy(this.page);
-    const [r, g, b] = this.sky;
-    const t = smooth(0.4, 0.8, this.away);
-    ground.setRGB(
-      ground.r + (r - ground.r) * t,
-      ground.g + (g - ground.g) * t,
-      ground.b + (b - ground.b) * t,
-      THREE.SRGBColorSpace,
-    );
-    this.renderer.setClearColor(ground, 1);
-    this.bloomPass.strength = 0.6 * (1 - smooth(0, 0.42, this.away));
+    this.renderer.setClearColor(this.tint.copy(this.page).convertSRGBToLinear(), 1);
   }
 
   /** 고른 색으로 서서히 물들인다. 현충일에는 색이 빠진다. */

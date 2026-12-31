@@ -133,6 +133,14 @@ export class Horse {
     return target.fromArray(this.places, index * 4);
   }
 
+  /** 몸통의 앞쪽 절반(1)이나 뒤쪽 절반(0)의 한가운데 */
+  trunk(half: number, target: Vector3): Vector3 {
+    const size = ((TUBES[0].length - 1) * STEPS * SIDES) / 2;
+    target.set(0, 0, 0);
+    for (let i = 0; i < size; i++) target.add(this.read(half * size + i, vertex));
+    return target.divideScalar(size);
+  }
+
   /** 목과 머리의 지금 자리를 채운다 */
   follow(places: Record<string, { value: unknown }>): void {
     PLACES.forEach(({ name }, i) => {

@@ -1,8 +1,8 @@
 import type { Spirit } from "./3d/Spirit";
-import { CLOCK_AT, HillScene, warmUp } from "./2027/HillScene";
+import { HillScene, warmUp } from "./2027/HillScene";
 import type { Painter } from "./2027/Painter";
 import { TapeUI } from "./2027/TapeUI";
-import { CHANGE_MS } from "./change";
+import { type Body, CHANGE_MS, CLOCK_AT } from "./change";
 import { type Look, lookAt, type Pins, readPins, tidy, writePins } from "./look";
 import { ClockUI } from "./ui/ClockUI";
 import { Poster } from "./ui/Poster";
@@ -14,12 +14,14 @@ import { animalOf, colorOf } from "./zodiac";
 interface Show {
   /** 끊김 없이 나타날 준비가 끝나는 때 */
   ready: Promise<unknown>;
-  /** 나타난다. 다른 띠에서 넘어왔으면 먼지에서 뭉친다. */
-  enter(arriving: boolean): void;
+  /** 나타난다. 다른 띠에서 넘어왔으면 last의 몸에서 변신한다. */
+  enter(arriving: boolean, last?: Show): void;
   /** 1초마다, 그리고 고른 것이 바뀔 때마다 지금 그려야 할 모습을 받는다. */
   update(look: Look): void;
-  /** look의 하늘빛 속으로 흩어진다. */
-  leave(look: Look): void;
+  /** look의 모습인 채로 next로 변신한다. */
+  leave(look: Look, next: Show): void;
+  /** 재킷을 입힐 말의 몸 */
+  body?(): Body | undefined;
   destroy(): void;
 }
 
@@ -66,7 +68,7 @@ function frame(): void {
   if (document.title !== title) document.title = title;
 }
 
-/** 다음 띠가 준비될 때까지 지금 띠가 계속 움직이고, 둘이 같은 하늘빛에서 만나 바뀐다. */
+/** 다음 띠가 준비될 때까지 지금 띠가 계속 움직이고, 둘이 겹쳐서 하나의 이야기로 바뀐다. */
 async function change(): Promise<void> {
   changing = true;
   shown = look.animal;
@@ -74,8 +76,8 @@ async function change(): Promise<void> {
   const next = open(false);
   try {
     await next.ready;
-    last.leave(look);
-    next.enter(true);
+    last.leave(look, next);
+    next.enter(true, last);
     show = next;
     stale = true;
     await new Promise((done) => setTimeout(done, CHANGE_MS));
@@ -138,7 +140,7 @@ function openHorse(first: boolean): Show {
     enter(arriving) {
       if (arriving) {
         showUI();
-        ui?.fadeIn(CHANGE_MS);
+        ui?.fadeIn(CHANGE_MS - 900);
       }
       horse?.start(arriving);
       setTimeout(getReady, CHANGE_MS * 2);
@@ -148,10 +150,11 @@ function openHorse(first: boolean): Show {
       ui?.update(look.date, look.feast?.name);
       horse?.setLook(look, composing);
     },
-    leave(look) {
+    leave() {
       ui?.fadeOut();
-      horse?.leave(look);
+      horse?.leave();
     },
+    body: () => horse?.body,
     destroy: () => horse?.destroy(),
   };
 }
@@ -174,8 +177,8 @@ function openSheep(): Show {
 
   return {
     ready,
-    enter(arriving) {
-      if (painter) scene = new HillScene(container, painter, look, arriving);
+    enter(arriving, last) {
+      if (painter) scene = new HillScene(container, painter, look, arriving, last?.body);
       const showUI = () => {
         ui = new TapeUI(container, toggleTheme);
         stale = true;
@@ -190,11 +193,11 @@ function openSheep(): Show {
       ui?.setNight(look.dark);
       ui?.update(look.date, look.feast);
     },
-    leave(look) {
+    leave(look, next) {
       clearTimeout(timer);
       ui?.fadeOut();
       container.classList.remove("y27-plain");
-      scene?.leave(look);
+      scene?.leave(look, next.body);
     },
     destroy: () => scene?.destroy(),
   };

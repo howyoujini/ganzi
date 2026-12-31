@@ -366,13 +366,6 @@
 .zodiac-story small {
   font-size: 12px;
 }
-.zodiac .zodiac-story button {
-  height: 28px;
-  padding: 0 8px;
-  background: var(--active);
-  color: var(--text);
-  font-size: 12px;
-}
 .zodiac-story + .zodiac-story {
   margin-top: 8px;
 }

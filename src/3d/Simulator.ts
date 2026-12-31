@@ -11,6 +11,9 @@ const PLACE = new THREE.Matrix4()
   .scale(new THREE.Vector3(0.36, 0.36, 0.36))
   .setPosition(0, -48, 0);
 
+/** 몸통의 한가운데. 재킷 속으로 들어갈 때 여기로 모인다 */
+const HEART = new THREE.Vector3(0, 114, -18);
+
 export interface SimulatorSettings {
   speed: number;
   dieSpeed: number;
@@ -43,6 +46,8 @@ export class Simulator {
   feel = [0, 0, 0];
   /** 공휴일의 그림이 나타난 정도 */
   signs = signsOf();
+  /** 재킷 속으로 몸을 집어넣은 정도 */
+  tuck = 0;
   /** 엎드린 정도. 쉬는 날과 세배하는 날 */
   private get down(): number {
     return Math.min(1, this.signs.rest + this.signs.bow);
@@ -102,6 +107,7 @@ export class Simulator {
 
   /** 궤적의 좌표에 계절과 졸음에 맞는 자세를 더하고 화면의 자리로 옮긴다. 머리는 +z, 등은 +y */
   private posing(time: number): (vertex: THREE.Vector3) => void {
+    const { tuck } = this;
     const [cold, heat, sleepy] = this.feel;
     const [spring, , autumn] = this.season;
     const { grey, bow } = this.signs;
@@ -146,10 +152,21 @@ export class Simulator {
         }
         vertex.y -= (56 + 0.45 * Math.max(0, -62 - vertex.z)) * rest;
       }
+      // 다리부터 쏙 넣고, 머리와 꼬리를 넣은 다음 몸을 웅크린다
+      if (tuck > 0) {
+        const { y, z } = vertex;
+        const from = y < 88 ? 0 : z > 60 || z < -92 ? 0.35 : 0.6;
+        const reach = from === 0.6 ? 0.45 : 0.85;
+        vertex.lerp(HEART, reach * smoothstep(tuck, from, from + 0.4));
+      }
       vertex.z += shiverZ;
       vertex.y += lift;
       vertex.applyMatrix4(PLACE);
     };
+  }
+
+  trunk(half: number, target: THREE.Vector3): THREE.Vector3 {
+    return this.horse.trunk(half, target);
   }
 
   /** 목과 머리의 지금 자리를 채운다 */

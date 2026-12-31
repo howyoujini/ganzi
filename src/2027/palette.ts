@@ -1,5 +1,3 @@
-import { signOf } from "../feasts";
-import type { Look } from "../look";
 import type { ColorId } from "../zodiac";
 
 export type RGB = [number, number, number];
@@ -236,8 +234,10 @@ export function faded(palette: Palette): Palette {
 /** 색이 빠지는 정도 */
 export const FADED = 0.88;
 
-/** 띠가 바뀔 때 말의 배경과 양의 하늘이 만나는 빛 */
-export function skyOf({ color, night, moon, feast }: Look): RGB {
-  const palette = paletteAt(color, night, Number(moon));
-  return mix(palette.sky, faded(palette).sky, signOf(feast) === "grey" ? FADED : 0);
-}
+/** 아직 물들지 않은 양털 재킷 */
+export const CREAM = {
+  woolDeep: hex("#a98672"),
+  wool: hex("#f0ddc6"),
+  woolLight: hex("#fff6e6"),
+  woolShine: hex("#ffffff"),
+};
