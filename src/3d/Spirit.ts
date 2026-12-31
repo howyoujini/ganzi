@@ -1,10 +1,11 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
-import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { type RGB, skyOf } from "../2027/palette";
+import { BLOW, GATHER, MEET, smooth } from "../change";
 import { easeSigns, signOf, signsOf } from "../feasts";
 import type { Look } from "../look";
+import { Strain } from "../utils/strain";
 import { type ColorId, colorOf } from "../zodiac";
 import { Air } from "./Air";
 import { Orb } from "./Orb";
@@ -27,7 +28,12 @@ export class Spirit {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private controls: OrbitControls;
-  private composer: EffectComposer;
+  /** 번짐을 더하기 전의 그림. 깊이는 쓰지 않아서 두지 않는다 */
+  private picture = new THREE.WebGLRenderTarget(1, 1, {
+    depthBuffer: false,
+    type: THREE.UnsignedByteType,
+    colorSpace: THREE.SRGBColorSpace,
+  });
   private bloomPass: UnrealBloomPass;
 
   private simulator: Simulator;
@@ -38,6 +44,9 @@ export class Spirit {
   /** 공휴일의 그림이 나타난 정도 */
   private signs = signsOf();
   private grey = new THREE.Color();
+  private tint = new THREE.Color();
+  /** 배경이 지금 띠는 종이색(sRGB) */
+  private page = new THREE.Color();
   private stillness = window.matchMedia("(prefers-reduced-motion: reduce)");
 
   private clock: THREE.Clock;
@@ -53,7 +62,24 @@ export class Spirit {
   /** 아직 다가가지 않은 휠의 양 */
   private zoom = 0;
   private frameId = 0;
+  /** 처음에 말을 바라보는 거리. 화면이 눕거나 서면 바뀐다 */
+  private home = 0;
+  /** 말을 아래로 내려 가운데에 목표를 적을 자리를 낸다 */
+  private poster = false;
+  /** 좁은 화면에서 고르는 창이 아래를 덮는 동안 말을 위로 올린 정도 */
+  private lift = 0;
+  private narrow = false;
   private gone = false;
+  /** 먼지로 흩어진 정도와, 흩어지는 중인지(1) 뭉치는 중인지(-1) */
+  private away = 0;
+  private going = 0;
+  /** 양의 화면에 가려져 있을 남은 시간 */
+  private hidden = 0;
+  /** 양의 화면과 만나는 하늘빛 */
+  private sky: RGB = [1, 1, 1];
+  private ground = new THREE.Color();
+  private strain = new Strain();
+  private density = Math.min(window.devicePixelRatio, 2);
   /** 첫 화면을 그릴 준비가 끝나는 때 */
   readonly ready: Promise<void>;
 
@@ -67,8 +93,9 @@ export class Spirit {
     // Setup renderer
     this.renderer = new THREE.WebGLRenderer({
       antialias: false, // 모두 가장자리가 부드러운 점이라 효과 없이 느려지기만 한다
+      depth: false,
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(this.density);
     this.renderer.setSize(container.clientWidth, container.clientHeight);
     this.renderer.setClearColor(0xffffff, 1);
     container.appendChild(this.renderer.domElement);
@@ -111,16 +138,22 @@ export class Spirit {
     this.air.scene.add(this.wear.mesh, this.orb.printed);
 
     // Setup post-processing
-    this.composer = new EffectComposer(this.renderer);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(container.clientWidth, container.clientHeight),
       0.6, // strength - reduced
       0.3, // radius
       0.85, // threshold - higher to bloom only bright areas
     );
-    this.composer.addPass(this.bloomPass);
+    this.bloomPass.renderToScreen = true;
+    const { renderTargetBright, renderTargetsHorizontal, renderTargetsVertical } = this.bloomPass;
+    for (const target of [
+      renderTargetBright,
+      ...renderTargetsHorizontal,
+      ...renderTargetsVertical,
+    ]) {
+      target.depthBuffer = false;
+    }
+    this.fit(container.clientWidth, container.clientHeight);
 
     // Events
     this.setupEvents();
@@ -129,24 +162,51 @@ export class Spirit {
     this.updateCameraForViewport(container.clientWidth, container.clientHeight);
 
     this.setLook(look);
+    this.dye(1);
+    this.backdrop();
 
     // 준비하는 동안에는 배경만 보인다
     this.renderer.clear();
-    this.ready = this.prepare().then(() => {
-      if (!this.gone) this.animate();
-    });
+    this.ready = this.prepare();
+  }
+
+  /** 달리기 시작한다. 양에서 넘어왔으면 먼지에서 뭉친다. */
+  start(arriving: boolean): void {
+    if (this.gone) return;
+    this.clock.getDelta(); // 준비하느라 흐른 시간은 세지 않는다
+    if (arriving && !this.stillness.matches) {
+      this.away = 1;
+      this.going = -1;
+      this.hidden = MEET - 0.3; // 양의 화면이 옅어지는 동안 이미 뭉치기 시작한다
+      this.sky = skyOf(this.look);
+    }
+    this.animate();
+  }
+
+  /** 달리던 채로 흩어지며 배경이 look의 하늘빛이 된다. */
+  leave(look: Look): void {
+    this.sky = skyOf(look);
+    if (!this.stillness.matches) this.going = 1;
+  }
+
+  /** 화면에 맞춰 그림의 크기를 정한다 */
+  private fit(width: number, height: number): void {
+    this.renderer.setSize(width, height);
+    const { width: w, height: h } = this.renderer.domElement;
+    this.picture.setSize(w, h);
+    this.bloomPass.setSize(w, h);
   }
 
   /** 셰이더를 한꺼번에 번역해 둔다. 그리면서 하나씩 기다리면 첫 화면이 1초 가까이 멈춘다. */
   private async prepare(): Promise<void> {
-    const { renderer, camera, composer, bloomPass } = this;
+    const { renderer, camera, picture, bloomPass } = this;
     const quad = new THREE.PlaneGeometry(2, 2);
     const stage = (materials: THREE.Material[]) =>
       new THREE.Scene().add(...materials.map((material) => new THREE.Mesh(quad, material)));
-    bloomPass.basic.map = composer.readBuffer.texture;
+    bloomPass.basic.map = picture.texture;
 
     // 같은 셰이더도 중간 화면에 그릴 때와 마지막 화면에 그릴 때 다르게 번역된다
-    renderer.setRenderTarget(composer.readBuffer);
+    renderer.setRenderTarget(picture);
     const middle = [
       this.simulator.positionMaterial,
       bloomPass.materialHighPassFilter,
@@ -184,11 +244,9 @@ export class Spirit {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
 
-    this.renderer.setSize(width, height);
-    this.composer.setSize(width, height);
-    this.bloomPass.resolution.set(width, height);
+    this.fit(width, height);
 
-    // 모바일에서 카메라 거리 조절 (세로 모드일 때 더 멀리)
+    // 화면에 맞게 카메라 거리 조절 (세로 모드일 때 더 멀리)
     this.updateCameraForViewport(width, height);
   };
 
@@ -196,11 +254,17 @@ export class Spirit {
     const isMobile = width < 768;
     const isPortrait = height > width;
 
-    if (isMobile && isPortrait) {
-      // 모바일 세로 모드: 카메라를 더 멀리 배치
+    const home = this.poster ? 190 : isPortrait ? 180 : 150;
+    if (home !== this.home) this.camera.position.setLength(home);
+    this.home = home;
+
+    this.narrow = width <= 560;
+    this.shift(width, height);
+
+    if (isPortrait) {
+      // 세로 모드: 카메라를 더 멀리 배치
       this.controls.minDistance = 150;
       this.controls.maxDistance = 250;
-      this.camera.position.z = Math.max(this.camera.position.z, 180);
     } else if (isMobile) {
       // 모바일 가로 모드
       this.controls.minDistance = 120;
@@ -210,6 +274,11 @@ export class Spirit {
       this.controls.minDistance = 100;
       this.controls.maxDistance = 200;
     }
+  }
+
+  private shift(width: number, height: number): void {
+    const down = this.poster ? -0.2 : 0.17 * this.lift;
+    this.camera.setViewOffset(width, height, 0, down * height, width, height);
   }
 
   private onMouseMove(event: MouseEvent): void {
@@ -265,8 +334,19 @@ export class Spirit {
   private animate = (): void => {
     this.frameId = requestAnimationFrame(this.animate);
 
-    const dt = Math.min(this.clock.getDelta(), 0.1);
-    const time = this.clock.getElapsedTime();
+    const real = this.clock.getDelta();
+    const dt = Math.min(real, 0.1);
+    const time = this.clock.elapsedTime;
+    this.hidden -= real;
+    if (this.hidden > 0.1) return;
+    if (this.strain.feel(real) && this.density > 0.8) {
+      this.density = Math.max(0.8, this.density * 0.8);
+      this.renderer.setPixelRatio(this.density);
+      this.onResize();
+    }
+    this.away += (this.going * dt) / (this.going > 0 ? BLOW : GATHER);
+    this.away = Math.min(1, Math.max(0, this.away));
+    if (this.away === 0) this.going = Math.max(0, this.going);
 
     // Update controls
     const nearer = this.zoom * (1 - Math.exp(-dt * 12));
@@ -279,57 +359,88 @@ export class Spirit {
     const { look, simulator } = this;
     const { cold, heat, sleepy } = look.feel;
     const ease = 1 - Math.exp(-dt * 4);
-    simulator.season = simulator.season.map((v, i) => v + (Number(i === look.season) - v) * ease);
+    const { season, feel } = simulator;
+    const lift = Number(this.narrow && this.container.classList.contains("editing"));
+    if (Math.abs(lift - this.lift) > 0.001) {
+      this.lift += (lift - this.lift) * ease;
+      this.shift(this.container.clientWidth, this.container.clientHeight);
+    }
+    for (let i = 0; i < 4; i++) season[i] += (Number(i === look.season) - season[i]) * ease;
     // 움직임을 줄인 환경에서는 떨지 않는다
-    simulator.feel = [this.stillness.matches ? 0 : cold, heat, sleepy].map((v, i) => {
-      const last = simulator.feel[i];
-      return last + (v - last) * ease;
-    });
+    feel[0] += ((this.stillness.matches ? 0 : cold) - feel[0]) * ease;
+    feel[1] += (heat - feel[1]) * ease;
+    feel[2] += (sleepy - feel[2]) * ease;
 
     easeSigns(this.signs, look.feast, 1 - Math.exp(-dt * 2));
     simulator.signs = this.signs;
-    this.dye();
+    this.dye(this.stillness.matches ? 1 : 1 - Math.exp(-dt * 6));
 
     // Update simulation
     simulator.update(dt, time);
 
     // Update particles
     this.particles.update();
+    this.particles.blow(this.away);
     const onWhite = this.paper === 0xffffff;
     const room = Math.tan(Math.PI / 6) * this.camera.position.length() * this.camera.aspect;
     const { taegeuk, lantern, flower } = this.signs;
     this.particles.dye(taegeuk, lantern, flower, time, !look.dark);
     this.particles.lead(this.signs.young, time, room);
     const sign = signOf(look.feast);
-    const orb = sign === "sun" || sign === "moon" || sign === "beam" ? sign : undefined;
+    // 해와 달, 계절은 말이 흩어지기 전에 물러나고 다 뭉친 뒤에 나온다
+    const settled = this.going <= 0 && this.away < 0.3;
+    const orb =
+      settled && (sign === "sun" || sign === "moon" || sign === "beam") ? sign : undefined;
     this.orb.update(orb, this.camera, dt, onWhite);
 
     // Render with post-processing
-    this.composer.render();
+    this.backdrop();
+    this.renderer.setRenderTarget(this.picture);
+    this.renderer.render(this.scene, this.camera);
+    this.bloomPass.render(this.renderer, this.picture, this.picture, dt, false);
     const flow = this.stillness.matches ? 0 : dt * simulator.pace;
     this.wear.update(
       simulator,
       flow,
-      simulator.season,
-      simulator.feel,
+      season,
+      feel,
       this.signs,
       colorOf(look.color).scarf,
       COATS[look.color][1],
       COATS[look.color][2],
       onWhite,
       this.renderer.domElement.height,
+      1 - smooth(0, 0.35, this.away),
     );
-    this.air.render(this.renderer, this.camera, dt, flow, look.season, onWhite, this.signs.grey);
+    const weather = settled ? look.season : -1;
+    this.air.render(this.renderer, this.camera, dt, flow, weather, onWhite, this.signs.grey);
   };
 
-  setLook(look: Look): void {
+  setLook(look: Look, poster = false): void {
     this.look = look;
-    this.dye();
-    this.renderer.setClearColor(this.paper, 1);
+    if (poster !== this.poster) {
+      this.poster = poster;
+      this.updateCameraForViewport(this.container.clientWidth, this.container.clientHeight);
+    }
   }
 
-  /** 고른 색으로 물들인다. 현충일에는 색이 빠진다. */
-  private dye(): void {
+  /** 종이색에서 하늘빛 사이의 배경. 번짐이 배경을 하얗게 띄우지 않도록 먼저 끈다 */
+  private backdrop(): void {
+    const ground = this.ground.copy(this.page);
+    const [r, g, b] = this.sky;
+    const t = smooth(0.4, 0.8, this.away);
+    ground.setRGB(
+      ground.r + (r - ground.r) * t,
+      ground.g + (g - ground.g) * t,
+      ground.b + (b - ground.b) * t,
+      THREE.SRGBColorSpace,
+    );
+    this.renderer.setClearColor(ground, 1);
+    this.bloomPass.strength = 0.6 * (1 - smooth(0, 0.42, this.away));
+  }
+
+  /** 고른 색으로 서서히 물들인다. 현충일에는 색이 빠진다. */
+  private dye(ease: number): void {
     const [shade, middle, bright, hover] = COATS[this.look.color];
     const { color1, color2, color3, hoverColor } = this.particles.settings;
     // 흰 종이에서는 번짐 효과로 옅어지므로 더 짙은 회색을 쓴다
@@ -339,48 +450,16 @@ export class Spirit {
       [color2, middle, 0.48],
       [color3, bright, 0.66],
     ] as const) {
-      color.set(hex).lerp(this.grey.setScalar(grey * ink), 0.88 * this.signs.grey);
+      this.tint.set(hex).lerp(this.grey.setScalar(grey * ink), 0.88 * this.signs.grey);
+      color.lerp(this.tint, ease);
     }
-    hoverColor.set(hover);
+    hoverColor.lerp(this.tint.set(hover), ease);
+    this.page.lerp(this.tint.set(this.paper).convertLinearToSRGB(), ease);
   }
 
   /** 지금 배경색 */
   get paper(): number {
     return COATS[this.look.color][this.look.dark ? 5 : 4];
-  }
-
-  /** 지금 털색 */
-  get coat(): number {
-    return COATS[this.look.color][1];
-  }
-
-  /** 말을 멈추고, 그 순간의 실루엣을 흑백 그림으로 돌려준다. */
-  freeze(): HTMLCanvasElement {
-    cancelAnimationFrame(this.frameId);
-    this.orb.hide();
-    // 계절은 빼고 말만 다시 그린다. preserveDrawingBuffer가 꺼져 있어서 그린 직후 같은 태스크 안에서 읽어야 한다.
-    this.composer.render();
-
-    const canvas = document.createElement("canvas");
-    canvas.width = this.container.clientWidth;
-    canvas.height = this.container.clientHeight;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return canvas;
-    ctx.drawImage(this.renderer.domElement, 0, 0, canvas.width, canvas.height);
-    const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    // 배경색과 다른 만큼이 말이다. 왼쪽 위 모서리는 늘 배경이다
-    const paper = image.data.slice(0, 3);
-    for (let i = 0; i < image.data.length; i += 4) {
-      const apart = Math.max(
-        Math.abs(image.data[i] - paper[0]),
-        Math.abs(image.data[i + 1] - paper[1]),
-        Math.abs(image.data[i + 2] - paper[2]),
-      );
-      image.data[i] = image.data[i + 1] = image.data[i + 2] = (apart - 12) * 1.5;
-      image.data[i + 3] = 255;
-    }
-    ctx.putImageData(image, 0, 0);
-    return canvas;
   }
 
   destroy(): void {
@@ -397,6 +476,8 @@ export class Spirit {
       this.air.dispose();
       this.wear.dispose();
       this.orb.dispose();
+      this.picture.dispose();
+      this.bloomPass.dispose();
       this.renderer.dispose();
       this.renderer.forceContextLoss();
     });

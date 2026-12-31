@@ -18,7 +18,7 @@ const COUNTS = [
 
 const WHITE = new THREE.Color(1, 1, 1);
 
-/** 말의 몸에 붙는 것들. 달리는 모델의 목과 머리를 따라다닌다. */
+/** 말의 몸에 붙는 것들. 달리는 말의 목과 머리를 따라다닌다. */
 export class Wear {
   readonly mesh: THREE.Points;
   private material: THREE.ShaderMaterial;
@@ -80,16 +80,18 @@ export class Wear {
     shine: number,
     onWhite: boolean,
     bufferHeight: number,
+    shown: number,
   ): void {
+    this.mesh.visible = shown > 0;
     const { uniforms } = this.material;
-    this.mesh.visible = simulator.follow(uniforms);
+    simulator.follow(uniforms);
     uniforms.uTime.value += dt;
     uniforms.uPixel.value = bufferHeight;
     // 공휴일에는 목도리와 꽃, 낙엽, 땀, 잠꼬대를 걷고 그날의 그림 하나만 남긴다
-    const plain = 1 - Math.max(...Object.values(signs));
+    const plain = shown * (1 - Math.max(...Object.values(signs)));
     uniforms.uSeason.value.fromArray(season).multiplyScalar(plain);
-    uniforms.uFeel.value.set(feel[0], feel[1] * plain, feel[2] * plain);
-    uniforms.uStar.value = signs.star;
+    uniforms.uFeel.value.set(feel[0] * shown, feel[1] * plain, feel[2] * plain);
+    uniforms.uStar.value = signs.star * shown;
     uniforms.uScarf.value.setStyle(scarf, THREE.LinearSRGBColorSpace);
     uniforms.uCoat.value.setHex(coat, THREE.LinearSRGBColorSpace);
     uniforms.uShine.value.setHex(shine, THREE.LinearSRGBColorSpace);

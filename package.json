@@ -12,6 +12,7 @@
     "check": "biome check --write ."
   },
   "dependencies": {
+    "@vercel/og": "^1.4.0",
     "lil-gui": "^0.20.0",
     "three": "^0.170.0"
   },

@@ -1,3 +1,4 @@
+import { Strain } from "../utils/strain";
 import quadVert from "./quad.vert";
 
 export type Uniform = number | number[] | Float32Array;
@@ -10,7 +11,7 @@ export class Painter {
   private places = new Map<string, WebGLUniformLocation | null>();
   private textures = new Map<string, WebGLTexture>();
   private quality = Math.min(window.devicePixelRatio, 2);
-  private slowFrames = 0;
+  private strain = new Strain();
 
   /** 번역을 시키기만 하고 기다리지 않는다. 쓰기 전에 start를 부른다. */
   constructor(fragment: string) {
@@ -68,12 +69,9 @@ export class Painter {
     this.gl.viewport(0, 0, canvas.width, canvas.height);
   }
 
-  /** 계속 버거워하는 기기에서는 해상도를 한 단계씩 낮춘다. 멈춰 있던 탭은 세지 않는다. */
+  /** 계속 버거워하는 기기에서는 해상도를 한 단계씩 낮춘다. */
   adapt(dt: number): void {
-    if (dt > 0.022 && dt < 0.1) this.slowFrames++;
-    else this.slowFrames = Math.max(0, this.slowFrames - 2);
-    if (this.slowFrames < 60 || this.quality <= 0.8) return;
-    this.slowFrames = 0;
+    if (!this.strain.feel(dt) || this.quality <= 0.8) return;
     this.quality = Math.max(0.8, this.quality * 0.8);
     this.fit();
   }
@@ -82,7 +80,8 @@ export class Painter {
     const { gl } = this;
     this.bind(name);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+    // 셰이더가 쓰는 두 칸만 올린다
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, gl.RG, gl.UNSIGNED_BYTE, canvas);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
   }
 
@@ -107,11 +106,12 @@ export class Painter {
       else if (value.length === 3) gl.uniform3fv(at, value);
       else gl.uniform4fv(at, value);
     }
-    [...this.textures].forEach(([name, texture], unit) => {
+    let unit = 0;
+    for (const [name, texture] of this.textures) {
       gl.activeTexture(gl.TEXTURE0 + unit);
       gl.bindTexture(gl.TEXTURE_2D, texture);
-      gl.uniform1i(this.place(name), unit);
-    });
+      gl.uniform1i(this.place(name), unit++);
+    }
     gl.activeTexture(gl.TEXTURE0);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }

@@ -35,12 +35,16 @@ export function drawTime(
   time: string,
   width: number,
   height: number,
+  poster: boolean,
 ): number {
   const stacked = width / height < 0.7;
   const rows = stacked ? time.split(":") : [time];
   const wide = Math.max(...rows.map(measure));
   const tall = rows.length * LINE - (LINE - 100);
-  const scale = Math.min((width * 0.74) / wide, (height * (stacked ? 0.44 : 0.33)) / tall);
+  const scale = Math.min(
+    (width * 0.74) / wide,
+    (height * (poster ? 0.2 : stacked ? 0.44 : 0.33)) / tall,
+  );
   // 위에 달린 라벨과 겹치지 않게 내린다. 낮은 화면에서는 라벨이 옆으로 비켜난다
   const top = height > 460 ? 126 : 16;
 
@@ -51,7 +55,8 @@ export function drawTime(
   ctx.globalCompositeOperation = "lighten";
   ctx.lineJoin = ctx.lineCap = "round";
   ctx.save();
-  ctx.translate(width / 2, Math.max(height * 0.4, top + (tall * scale) / 2));
+  const middle = poster ? height * 0.21 : Math.max(height * 0.4, top + (tall * scale) / 2);
+  ctx.translate(width / 2, middle);
   ctx.scale(scale, scale);
   rows.forEach((row, index) => {
     let x = -measure(row) / 2;

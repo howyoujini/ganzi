@@ -1,18 +1,26 @@
 import type { Spirit } from "./3d/Spirit";
-import { type Handoff, HillScene, UI_AT_MS, warmUp } from "./2027/HillScene";
+import { CLOCK_AT, HillScene, warmUp } from "./2027/HillScene";
+import type { Painter } from "./2027/Painter";
 import { TapeUI } from "./2027/TapeUI";
+import { CHANGE_MS } from "./change";
 import { type Look, lookAt, type Pins, readPins, tidy, writePins } from "./look";
 import { ClockUI } from "./ui/ClockUI";
+import { Poster } from "./ui/Poster";
 import { ZodiacPicker } from "./ui/ZodiacPicker";
 import { now } from "./utils/now";
 import { animalOf, colorOf } from "./zodiac";
 
 /** 띠마다 그림도 시계 틀도 따로 있다. 말은 점으로 달리고, 양은 솜뭉치로 언덕을 걷는다. */
 interface Show {
-  /** 매 프레임, 지금 그려야 할 모습을 받는다. */
+  /** 끊김 없이 나타날 준비가 끝나는 때 */
+  ready: Promise<unknown>;
+  /** 나타난다. 다른 띠에서 넘어왔으면 먼지에서 뭉친다. */
+  enter(arriving: boolean): void;
+  /** 1초마다, 그리고 고른 것이 바뀔 때마다 지금 그려야 할 모습을 받는다. */
   update(look: Look): void;
-  /** 물러나면서, 다음 띠가 이어받을 모습을 남긴다. */
-  leave(): Handoff | undefined;
+  /** look의 하늘빛 속으로 흩어진다. */
+  leave(look: Look): void;
+  destroy(): void;
 }
 
 const root = document.getElementById("container");
@@ -22,33 +30,72 @@ if (!root) {
 const container = root;
 
 let pins: Pins = {};
-/** 앞 장면이 다 사라진 뒤에 할 정리. 그 전에 또 바뀌면 바로 한다. */
-let cleanUp: (() => void) | null = null;
+/** 다음 프레임에 다시 봐야 하는지. 아니면 초가 바뀔 때까지 쉰다 */
+let stale = true;
+let second = 0;
+/** 한 번에 한 번씩만 바뀐다. 그 사이에 고른 띠는 끝나고 이어서 바뀐다 */
+let changing = false;
+let composing = false;
 
-const picker = new ZodiacPicker(container, pin);
+const poster = new Poster(container);
+const picker = new ZodiacPicker(container, pin, () => poster.open());
 pin(readPins(window.location.search, now()));
 let look = lookAt(pins, now());
-let show = open(look);
+let shown = look.animal;
+let show = open(true);
+show.ready.then(() => show.enter(false), console.error);
+// 고를 준비를 하면 아직 받지 않은 띠를 미리 받아 둔다
+container.addEventListener("beforetoggle", getReady, { capture: true, once: true });
 frame();
 
 /** 그림은 언제나 지금에서 나온다. 해가 바뀌면 고르지 않아도 띠가 바뀐다. */
 function frame(): void {
   requestAnimationFrame(frame);
-  const next = lookAt(pins, now());
-  if (next.animal !== look.animal) {
-    cleanUp?.();
-    show = open(next, show.leave());
-  }
-  look = next;
+  const time = now();
+  const tick = Math.floor(time.getTime() / 1000);
+  if (tick === second && !stale && composing === poster.isOpen) return;
+  composing = poster.isOpen;
+  second = tick;
+  stale = false;
+  look = lookAt(pins, time);
+  if (look.animal !== shown && !changing) change();
   show.update(look);
   picker.show(look, pins);
+  poster.show(look);
   const title = `The ${colorOf(look.color).en} ${animalOf(look.animal).en}`;
   if (document.title !== title) document.title = title;
+}
+
+/** 다음 띠가 준비될 때까지 지금 띠가 계속 움직이고, 둘이 같은 하늘빛에서 만나 바뀐다. */
+async function change(): Promise<void> {
+  changing = true;
+  shown = look.animal;
+  const last = show;
+  const next = open(false);
+  try {
+    await next.ready;
+    last.leave(look);
+    next.enter(true);
+    show = next;
+    stale = true;
+    await new Promise((done) => setTimeout(done, CHANGE_MS));
+    last.destroy();
+  } catch (error) {
+    console.error("Failed to change the animal:", error);
+  }
+  changing = false;
+  stale = true;
+}
+
+function getReady(): void {
+  import("./3d/Spirit").catch(() => {}); // 고를 때 다시 받는다
+  warmUp().catch(() => {}); // WebGL2가 없으면 장면을 열 때 알린다
 }
 
 /** 고른 값만 고정하고 주소에 남긴다. */
 function pin(next: Pins): void {
   pins = tidy(next, now());
+  stale = true;
   const query = writePins(window.location.search, pins);
   const { pathname, hash } = window.location;
   window.history.replaceState(null, "", `${pathname}${query && `?${query}`}${hash}`);
@@ -61,101 +108,94 @@ function toggleTheme(): void {
   pin({ ...pins, theme: lookAt({}, now()).dark === dark ? undefined : theme });
 }
 
-function open(look: Look, handoff?: Handoff): Show {
-  return look.animal === "sheep" ? openSheep(look, handoff) : openHorse();
+function open(first: boolean): Show {
+  return look.animal === "sheep" ? openSheep() : openHorse(first);
 }
 
-function later(work: () => void, ms: number): void {
-  const run = () => {
-    clearTimeout(timer);
-    cleanUp = null;
-    work();
-  };
-  const timer = setTimeout(run, ms);
-  cleanUp = run;
-}
-
-function openHorse(): Show {
+function openHorse(first: boolean): Show {
   let horse: Spirit | null = null;
-  let left = false;
-  const ui = new ClockUI(
-    container,
-    toggleTheme,
-    now().getFullYear() < 2027
-      ? () => pin({ ...pins, date: new Date(2027, 0, 1), animal: undefined })
-      : undefined,
-  );
+  let ui: ClockUI | null = null;
+  const showUI = () => {
+    ui = new ClockUI(
+      container,
+      toggleTheme,
+      now().getFullYear() < 2027
+        ? () => pin({ ...pins, date: new Date(2027, 0, 1), animal: undefined })
+        : undefined,
+    );
+  };
+  // 처음에는 그림을 받는 동안에도 시각을 보여준다
+  if (first) showUI();
 
-  // 말을 고르기 전에는 Three.js와 말 모델을 내려받지 않는다
-  import("./3d/Spirit").then(({ Spirit }) => {
-    if (left) return;
+  // 말을 고르기 전에는 Three.js를 내려받지 않는다
+  const ready = import("./3d/Spirit").then(({ Spirit }) => {
     horse = new Spirit(container, look);
-    horse.ready.then(warmUp);
+    return horse.ready;
   });
 
   return {
+    ready,
+    enter(arriving) {
+      if (arriving) {
+        showUI();
+        ui?.fadeIn(CHANGE_MS);
+      }
+      horse?.start(arriving);
+      setTimeout(getReady, CHANGE_MS * 2);
+    },
     update(look) {
-      ui.setDark(look.dark);
-      ui.update(look.date, look.feast?.name);
-      horse?.setLook(look);
+      ui?.setDark(look.dark);
+      ui?.update(look.date, look.feast?.name);
+      horse?.setLook(look, composing);
     },
-    leave() {
-      left = true;
-      ui.fadeOut();
-      const last = horse;
-      if (!last) return undefined;
-      const rgb = (n: number): [number, number, number] => [
-        (n >> 16) / 255,
-        ((n >> 8) & 255) / 255,
-        (n & 255) / 255,
-      ];
-      const handoff = { horse: last.freeze(), coat: rgb(last.coat), paper: rgb(last.paper) };
-      // 새 캔버스가 말을 완전히 덮은 뒤에 치운다
-      later(() => last.destroy(), 1500);
-      return handoff;
+    leave(look) {
+      ui?.fadeOut();
+      horse?.leave(look);
     },
+    destroy: () => horse?.destroy(),
   };
 }
 
-function openSheep(look: Look, handoff?: Handoff): Show {
+function openSheep(): Show {
   let ui: TapeUI | null = null;
-  let left = false;
-
   let scene: HillScene | null = null;
-  try {
-    scene = new HillScene(container, look, handoff);
-  } catch (error) {
-    // WebGL2가 없는 기기에서는 글자로 시각을 보여준다
-    console.error("Failed to start the hill scene:", error);
-    container.classList.add("y27-plain");
-  }
-
-  const showUI = (): void => {
-    if (!left) ui = new TapeUI(container, toggleTheme);
-  };
-  if (scene && handoff) setTimeout(showUI, UI_AT_MS);
-  else showUI();
+  let painter: Painter | null = null;
+  let timer = 0;
+  const ready = warmUp().then(
+    (made) => {
+      painter = made;
+    },
+    (error) => {
+      // WebGL2가 없는 기기에서는 글자로 시각을 보여준다
+      console.error("Failed to start the hill scene:", error);
+      container.classList.add("y27-plain");
+    },
+  );
 
   return {
+    ready,
+    enter(arriving) {
+      if (painter) scene = new HillScene(container, painter, look, arriving);
+      const showUI = () => {
+        ui = new TapeUI(container, toggleTheme);
+        stale = true;
+      };
+      const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (scene && arriving && !still) timer = window.setTimeout(showUI, CLOCK_AT * 1000);
+      else showUI();
+    },
     update(look) {
-      scene?.setLook(look);
+      scene?.setLook(look, composing);
       ui?.setThread(colorOf(look.color).thread);
       ui?.setNight(look.dark);
       ui?.update(look.date, look.feast);
     },
-    leave() {
-      left = true;
-      ui?.destroy();
+    leave(look) {
+      clearTimeout(timer);
+      ui?.fadeOut();
       container.classList.remove("y27-plain");
-      const last = scene;
-      if (!last) return undefined;
-      last.painter.canvas.style.pointerEvents = "none";
-      last.painter.canvas.animate([{ opacity: 1 }, { opacity: 0 }], {
-        duration: 900,
-        fill: "forwards",
-      });
-      later(() => last.destroy(), 900);
-      return undefined;
+      scene?.leave(look);
     },
+    destroy: () => scene?.destroy(),
   };
 }

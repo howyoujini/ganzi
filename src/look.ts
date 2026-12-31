@@ -12,8 +12,6 @@ export interface Pins {
   animal?: AnimalId;
   color?: ColorId;
   theme?: "light" | "dark";
-  /** 버튼을 숨기고 그림과 시계만 본다 */
-  view?: "poster";
 }
 
 /** 지금과 고정한 값으로 정해진 그림의 재료. 축마다 그림에서 맡는 것이 다르다. */
@@ -78,14 +76,13 @@ export const isSameDay = (a: Date, b: Date) => a.toDateString() === b.toDateStri
  * 지금과 같은 값은 고정하지 않는다. 그래야 내일도 지금을 그린다.
  * 날짜를 고정했다면 직접 고른 띠와 색도 남긴다. 그래야 오늘로 돌아와도 그대로다.
  */
-export function tidy({ date, animal, color, theme, view }: Pins, now: Date): Pins {
+export function tidy({ date, animal, color, theme }: Pins, now: Date): Pins {
   const pins: Pins = {};
   if (date && !isSameDay(date, now)) pins.date = date;
   const year = zodiacOf(now.getFullYear());
   if (animal && (pins.date || animal !== year.animal.id)) pins.animal = animal;
   if (color && (pins.date || color !== year.color.id)) pins.color = color;
   if (theme) pins.theme = theme;
-  if (view) pins.view = view;
   return pins;
 }
 
@@ -110,14 +107,13 @@ export function readPins(search: string, now: Date): Pins {
       animal: ANIMALS.find(({ id, ready }) => ready && id === query.get("animal"))?.id,
       color: COLORS.find(({ id }) => id === query.get("color"))?.id,
       theme: theme === "light" || theme === "dark" ? theme : undefined,
-      view: query.get("view") === "poster" ? "poster" : undefined,
     },
     now,
   );
 }
 
 /** 고정한 값만 주소에 남긴다. 다른 항목은 건드리지 않는다. */
-export function writePins(search: string, { date, animal, color, theme, view }: Pins): string {
+export function writePins(search: string, { date, animal, color, theme }: Pins): string {
   const query = new URLSearchParams(search);
   const values = {
     date:
@@ -125,7 +121,6 @@ export function writePins(search: string, { date, animal, color, theme, view }: 
     animal,
     color,
     theme,
-    view,
   };
   for (const [key, value] of Object.entries(values)) {
     if (value) query.set(key, value);

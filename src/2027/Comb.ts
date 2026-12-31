@@ -6,6 +6,8 @@ export class Comb {
   readonly columns = COLUMNS;
   readonly rows = ROWS;
   readonly data = new Float32Array(COLUMNS * ROWS * 4);
+  /** 남은 손길이 있는지. 없으면 계산도 전송도 쉰다 */
+  touched = false;
 
   /** 화면 비율 좌표(0~1, y는 위쪽이 1)로 from에서 to까지 빗는다. */
   stroke(from: [number, number], to: [number, number], aspect: number): void {
@@ -13,6 +15,7 @@ export class Comb {
     const dy = to[1] - from[1];
     const length = Math.hypot(dx, dy);
     if (length < 0.0005) return;
+    this.touched = true;
     const radius = 0.085 * Math.min(1, aspect) + 0.02;
 
     for (let row = 0; row < ROWS; row++) {
@@ -32,12 +35,18 @@ export class Comb {
   }
 
   relax(dt: number): void {
+    if (!this.touched) return;
+    let most = 0;
     const nap = Math.exp(-dt / 2.4);
     const heat = Math.exp(-dt / 1.1);
     for (let i = 0; i < this.data.length; i += 4) {
       this.data[i] *= nap;
       this.data[i + 1] *= nap;
       this.data[i + 2] *= heat;
+      most = Math.max(most, Math.abs(this.data[i]), Math.abs(this.data[i + 1]), this.data[i + 2]);
     }
+    if (most > 0.002) return;
+    this.data.fill(0);
+    this.touched = false;
   }
 }
